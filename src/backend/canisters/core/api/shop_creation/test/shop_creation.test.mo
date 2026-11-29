@@ -4,10 +4,12 @@ import { suite; test } "mo:test/async";
 import Blob "mo:core/Blob";
 import Error "mo:core/Error";
 import List "mo:core/List";
+import Nat "mo:core/Nat";
 import Principal "mo:core/Principal";
 import { type Result } "mo:core/Result";
 import Runtime "mo:core/Runtime";
 import Time "mo:core/Time";
+import Map "mo:map/Map";
 
 import MockLogger "../../../../../lib/Logger/mock";
 import TimeUtil "../../../../../lib/Time";
@@ -23,6 +25,7 @@ let logger = MockLogger.bind(MockLogger.new(core));
 
 let FEE = 10_000;
 let PRICE = 5_000_000;
+let QUOTE_FEE = 200_000;
 
 type Setup = {
     api : ShopCreationAPI.API;
@@ -42,11 +45,88 @@ func setup(balance : Nat, takenNames : [Text]) : Setup {
             false;
         };
         shopSlugTaken = func(_ : Text) : Bool { false };
+        shopSlugOwnedBy = func(_ : Text, _ : Principal) : Bool { false };
         findShop = func(_ : Text, _ : Principal) : ?Principal { null };
         now = func() : Time.Time { clock.now };
         logger;
     });
     { api; ledger = mocked.state; clock };
+};
+
+/// Like `setup`, with a ledger whose `balanceOf` first runs `duringBalanceCheck`, so a test can act
+/// while a claim waits for the deposit balance.
+func setupWithBalanceProbe(balance : Nat) : Setup and {
+    probe : { var duringBalanceCheck : () -> async () };
+} {
+    let mocked = mockLedgers(balance, FEE);
+    let clock = { var now : Time.Time = 1_000_000_000_000 };
+    let probe = {
+        var duringBalanceCheck : () -> async () = func() : async () {};
+    };
+    let api = ShopCreationAPI.API({
+        state = ShopCreationAPI.newState();
+        self = core;
+        ledgers = {
+            mocked.ledgers with balanceOf = func(currency : ShopCreationAPI.Currency, account : ShopCreationAPI.Account) : async Nat {
+                let runProbe = probe.duringBalanceCheck;
+                probe.duringBalanceCheck := func() : async () {};
+                await runProbe();
+                await mocked.ledgers.balanceOf(currency, account);
+            }
+        };
+        shopNameTaken = func(_ : Text) : Bool { false };
+        shopSlugTaken = func(_ : Text) : Bool { false };
+        shopSlugOwnedBy = func(_ : Text, _ : Principal) : Bool { false };
+        findShop = func(_ : Text, _ : Principal) : ?Principal { null };
+        now = func() : Time.Time { clock.now };
+        logger;
+    });
+    { api; ledger = mocked.state; clock; probe };
+};
+
+/// Like `setup`, with one registered shop whose name and slug a test can hand to a user after a
+/// quote for them was made, as a shop owner renaming their shop or changing its slug would.
+func setupWithShopRegistry(balance : Nat) : Setup and {
+    registry : {
+        var nameOwner : ?(Text, Principal);
+        var slugOwner : ?(Text, Principal);
+    };
+} {
+    let mocked = mockLedgers(balance, FEE);
+    let clock = { var now : Time.Time = 1_000_000_000_000 };
+    let registry : {
+        var nameOwner : ?(Text, Principal);
+        var slugOwner : ?(Text, Principal);
+    } = {
+        var nameOwner = null;
+        var slugOwner = null;
+    };
+    let api = ShopCreationAPI.API({
+        state = ShopCreationAPI.newState();
+        self = core;
+        ledgers = mocked.ledgers;
+        shopNameTaken = func(name : Text) : Bool {
+            switch (registry.nameOwner) {
+                case (?(taken, _)) { taken == name };
+                case (null) { false };
+            };
+        };
+        shopSlugTaken = func(slug : Text) : Bool {
+            switch (registry.slugOwner) {
+                case (?(taken, _)) { taken == slug };
+                case (null) { false };
+            };
+        };
+        shopSlugOwnedBy = func(slug : Text, owner : Principal) : Bool {
+            registry.slugOwner == ?(slug, owner);
+        };
+        findShop = func(name : Text, owner : Principal) : ?Principal {
+            if (registry.nameOwner == ?(name, owner)) { ?shopId } else { null };
+        };
+        now = func() : Time.Time { clock.now };
+        logger;
+    });
+    { api; ledger = mocked.state; clock; registry };
 };
 
 func request(name : Text, amount : Nat) : ShopCreationAPI.CreateQuoteRequest {
@@ -57,6 +137,7 @@ func request(name : Text, amount : Nat) : ShopCreationAPI.CreateQuoteRequest {
         slug = name;
         currency = #ICP;
         amount;
+        fee = Nat.min(QUOTE_FEE, amount);
     };
 };
 
@@ -121,16 +202,43 @@ suite(
                 );
 
                 await test(
-                    "reserves the name against other users until the quote expires",
+                    "an unpaid quote doesn't hold its name (BRE-15)",
                     func() : async () {
-                        let { api; clock } = setup(0, []);
+                        let { api } = setup(0, []);
                         ignore quoteId(api, alice, request("shop", PRICE));
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isFalse();
+                        ignore quoteId(api, bob, request("shop", PRICE));
+                    },
+                );
+
+                await test(
+                    "a claimed quote holds its name and slug against other users",
+                    func() : async () {
+                        let { api } = setup(PRICE, []);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, alice, id, failsToCreate);
                         expect.bool(ShopCreationAPI.createQuote(api, bob, request("shop", PRICE)) == #err(#ShopNameConflict)).isTrue();
+                        expect.bool(ShopCreationAPI.slugReserved(api.state, "shop")).isTrue();
                         // The same user may quote the name again (e.g. in another currency).
                         ignore quoteId(api, alice, request("shop", PRICE));
+                    },
+                );
 
-                        clock.now += TimeUtil.fromMinutes(ShopCreationAPI.QUOTE_TTL_MINUTES + 1);
-                        ignore quoteId(api, bob, request("shop", PRICE));
+                await test(
+                    "a free quote holds its name straight away",
+                    func() : async () {
+                        let { api } = setup(0, []);
+                        ignore quoteId(api, alice, request("free", 0));
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "free", bob)).isTrue();
+                    },
+                );
+
+                await test(
+                    "caps the quote fee at the price",
+                    func() : async () {
+                        let { api } = setup(0, []);
+                        let #ok(view) = ShopCreationAPI.createQuote(api, alice, { request("cheap", 50) with fee = 100 }) else Runtime.trap("createQuote failed");
+                        expect.nat(view.fee).equal(50);
                     },
                 );
 
@@ -285,13 +393,122 @@ suite(
                 );
 
                 await test(
-                    "fails when someone else took the name after the quote expired",
+                    "fails when someone else claimed the name first",
                     func() : async () {
-                        let { api; clock } = setup(PRICE, []);
+                        let { api } = setup(PRICE, []);
                         let id = quoteId(api, alice, request("shop", PRICE));
-                        clock.now += TimeUtil.fromMinutes(ShopCreationAPI.QUOTE_TTL_MINUTES + 1);
-                        ignore quoteId(api, bob, request("shop", PRICE));
+                        let bobsQuote = quoteId(api, bob, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, bob, bobsQuote, failsToCreate);
                         expect.bool((await ShopCreationAPI.claim(api, alice, id, createsShop)) == #err(#ShopNameConflict)).isTrue();
+                    },
+                );
+
+                await test(
+                    "an unfunded claim holds nothing while it checks the deposit",
+                    func() : async () {
+                        let { api; probe } = setupWithBalanceProbe(PRICE - 1);
+                        let alicesQuote = quoteId(api, alice, request("shop", PRICE));
+                        let bobsQuote = quoteId(api, bob, request("shop", PRICE));
+                        var heldForBob = true;
+                        var feeAliceKeeps = 0;
+                        probe.duringBalanceCheck := func() : async () {
+                            heldForBob := ShopCreationAPI.nameUnavailable(api, "shop", alice) or ShopCreationAPI.slugUnavailable(api, "shop", alice);
+                            switch (Map.get(api.state.quotes, Map.nhash, alicesQuote)) {
+                                case (?quote) {
+                                    feeAliceKeeps := ShopCreationAPI.feeKeptOnRefund(api, quote);
+                                };
+                                case (null) {};
+                            };
+                        };
+                        expect.bool((await ShopCreationAPI.claim(api, bob, bobsQuote, createsShop)) == #err(#NotPaid({ required = PRICE; received = PRICE - 1 }))).isTrue();
+                        expect.bool(heldForBob).isFalse();
+                        expect.nat(feeAliceKeeps).equal(QUOTE_FEE);
+                    },
+                );
+
+                await test(
+                    "a refund doesn't hand the name to a quote whose claim is still checking its deposit",
+                    func() : async () {
+                        let { api; ledger; probe } = setupWithBalanceProbe(PRICE);
+                        let paid = quoteId(api, alice, request("shop", PRICE));
+                        let unpaid = quoteId(api, alice, request("shop", PRICE));
+                        let bobsQuote = quoteId(api, bob, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, alice, paid, failsToCreate);
+                        ledger.balance := PRICE - 1;
+                        var heldForAlice = true;
+                        var feeBobKeeps = 0;
+                        probe.duringBalanceCheck := func() : async () {
+                            ignore await ShopCreationAPI.refund(api, alice, paid, { owner = alice; subaccount = null });
+                            heldForAlice := ShopCreationAPI.nameUnavailable(api, "shop", bob) or ShopCreationAPI.slugUnavailable(api, "shop", bob);
+                            switch (Map.get(api.state.quotes, Map.nhash, bobsQuote)) {
+                                case (?quote) {
+                                    feeBobKeeps := ShopCreationAPI.feeKeptOnRefund(api, quote);
+                                };
+                                case (null) {};
+                            };
+                        };
+                        ignore await ShopCreationAPI.claim(api, alice, unpaid, createsShop);
+                        expect.bool(status(api, alice, paid) == #Refunded).isTrue();
+                        expect.bool(heldForAlice).isFalse();
+                        expect.nat(feeBobKeeps).equal(QUOTE_FEE);
+                    },
+                );
+
+                await test(
+                    "a refund doesn't hand the name to an unpaid quote that is being refunded",
+                    func() : async () {
+                        let { api; probe } = setupWithBalanceProbe(PRICE);
+                        let paid = quoteId(api, alice, request("shop", PRICE));
+                        let unpaid = quoteId(api, alice, request("shop", PRICE));
+                        let bobsQuote = quoteId(api, bob, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, alice, paid, failsToCreate);
+                        let refundTo = { owner = alice; subaccount = null };
+                        var heldForAlice = true;
+                        var feeBobKeeps = 0;
+                        probe.duringBalanceCheck := func() : async () {
+                            ignore await ShopCreationAPI.refund(api, alice, paid, refundTo);
+                            heldForAlice := ShopCreationAPI.nameUnavailable(api, "shop", bob) or ShopCreationAPI.slugUnavailable(api, "shop", bob);
+                            switch (Map.get(api.state.quotes, Map.nhash, bobsQuote)) {
+                                case (?quote) {
+                                    feeBobKeeps := ShopCreationAPI.feeKeptOnRefund(api, quote);
+                                };
+                                case (null) {};
+                            };
+                        };
+                        ignore await ShopCreationAPI.refund(api, alice, unpaid, refundTo);
+                        expect.bool(status(api, alice, paid) == #Refunded).isTrue();
+                        expect.bool(heldForAlice).isFalse();
+                        expect.nat(feeBobKeeps).equal(QUOTE_FEE);
+                    },
+                );
+
+                await test(
+                    "a second quote's failed claim leaves the first one holding the name",
+                    func() : async () {
+                        let { api; ledger } = setup(PRICE, []);
+                        let first = quoteId(api, alice, request("shop", PRICE));
+                        let second = quoteId(api, alice, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, alice, first, failsToCreate);
+                        ledger.balance := PRICE - 1;
+                        ignore await ShopCreationAPI.claim(api, alice, second, createsShop);
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isTrue();
+                        expect.bool(ShopCreationAPI.slugUnavailable(api, "shop", bob)).isTrue();
+                    },
+                );
+
+                await test(
+                    "refunding one of two claimed quotes leaves the other holding the name",
+                    func() : async () {
+                        let { api } = setup(PRICE, []);
+                        let first = quoteId(api, alice, request("shop", PRICE));
+                        let second = quoteId(api, alice, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, alice, first, failsToCreate);
+                        ignore await ShopCreationAPI.claim(api, alice, second, failsToCreate);
+                        expect.bool(status(api, alice, second) == #Paid).isTrue();
+                        ignore await ShopCreationAPI.refund(api, alice, first, { owner = alice; subaccount = null });
+                        expect.bool(status(api, alice, first) == #Refunded).isTrue();
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isTrue();
+                        expect.bool(ShopCreationAPI.slugUnavailable(api, "shop", bob)).isTrue();
                     },
                 );
             },
@@ -303,16 +520,124 @@ suite(
                 let refundTo = { owner = alice; subaccount = null };
 
                 await test(
-                    "returns the deposit less the fee and releases the name",
+                    "keeps the quote fee, moves it to core and returns the rest (BRE-15)",
                     func() : async () {
                         let { api; ledger } = setup(PRICE, []);
                         let id = quoteId(api, alice, request("shop", PRICE));
-                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - FEE)).isTrue();
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - QUOTE_FEE - FEE)).isTrue();
                         expect.bool(status(api, alice, id) == #Refunded).isTrue();
+                        expect.nat(List.size(ledger.transfers)).equal(2);
                         let ?sent = List.get(ledger.transfers, 0) else Runtime.trap("no refund");
                         expect.principal(sent.to.owner).equal(alice);
-                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isFalse();
+                        let ?kept = List.get(ledger.transfers, 1) else Runtime.trap("no sweep");
+                        expect.principal(kept.to.owner).equal(core);
+                        expect.bool(kept.to.subaccount == null).isTrue();
+                        expect.nat(kept.amount).equal(QUOTE_FEE - FEE);
+                        expect.nat(ledger.balance).equal(0);
                         expect.bool((await ShopCreationAPI.claim(api, alice, id, createsShop)) == #err(#Refunded)).isTrue();
+                    },
+                );
+
+                await test(
+                    "a created shop costs the quoted price, the fee included",
+                    func() : async () {
+                        let { api; ledger } = setup(PRICE, []);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        expect.bool((await ShopCreationAPI.claim(api, alice, id, createsShop)) == #ok(shopId)).isTrue();
+                        let ?sweep = List.get(ledger.transfers, 0) else Runtime.trap("no sweep");
+                        expect.nat(sweep.amount + sweep.fee).equal(PRICE);
+                    },
+                );
+
+                await test(
+                    "refunds the fee too when core failed to create the shop",
+                    func() : async () {
+                        let { api } = setup(PRICE, []);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, alice, id, failsToCreate);
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - FEE)).isTrue();
+                        // The name is free again.
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isFalse();
+                    },
+                );
+
+                await test(
+                    "refunds the fee too when someone else claimed the name first",
+                    func() : async () {
+                        let { api; ledger } = setup(PRICE, []);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        let bobsQuote = quoteId(api, bob, request("shop", PRICE));
+                        ignore await ShopCreationAPI.claim(api, bob, bobsQuote, failsToCreate);
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - FEE)).isTrue();
+                        expect.nat(List.size(ledger.transfers)).equal(1);
+                    },
+                );
+
+                await test(
+                    "waives the fee when someone else claims the name while the refund reads the ledger",
+                    func() : async () {
+                        let { api; probe } = setupWithBalanceProbe(PRICE);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        let bobsQuote = quoteId(api, bob, request("shop", PRICE));
+                        probe.duringBalanceCheck := func() : async () {
+                            ignore await ShopCreationAPI.claim(api, bob, bobsQuote, failsToCreate);
+                        };
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - FEE)).isTrue();
+                    },
+                );
+
+                await test(
+                    "keeps the fee when the merchant's own shop takes the quote's name",
+                    func() : async () {
+                        let { api; registry } = setupWithShopRegistry(PRICE);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        registry.nameOwner := ?("shop", alice);
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - QUOTE_FEE - FEE)).isTrue();
+                    },
+                );
+
+                await test(
+                    "keeps the fee when the merchant's own shop takes the quote's slug",
+                    func() : async () {
+                        let { api; registry } = setupWithShopRegistry(PRICE);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        registry.slugOwner := ?("shop", alice);
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - QUOTE_FEE - FEE)).isTrue();
+                    },
+                );
+
+                await test(
+                    "waives the fee when another user's shop takes the quote's name or slug",
+                    func() : async () {
+                        let byName = setupWithShopRegistry(PRICE);
+                        let nameQuote = quoteId(byName.api, alice, request("shop", PRICE));
+                        byName.registry.nameOwner := ?("shop", bob);
+                        expect.bool((await ShopCreationAPI.refund(byName.api, alice, nameQuote, refundTo)) == #ok(PRICE - FEE)).isTrue();
+
+                        let bySlug = setupWithShopRegistry(PRICE);
+                        let slugQuote = quoteId(bySlug.api, alice, request("shop", PRICE));
+                        bySlug.registry.slugOwner := ?("shop", bob);
+                        expect.bool((await ShopCreationAPI.refund(bySlug.api, alice, slugQuote, refundTo)) == #ok(PRICE - FEE)).isTrue();
+                    },
+                );
+
+                await test(
+                    "a deposit the fee covers has nothing to refund",
+                    func() : async () {
+                        let { api; ledger } = setup(QUOTE_FEE + FEE, []);
+                        let id = quoteId(api, alice, request("shop", PRICE));
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #err(#NothingToRefund)).isTrue();
+                        expect.bool(status(api, alice, id) == #Pending).isTrue();
+                        expect.nat(List.size(ledger.transfers)).equal(0);
+                    },
+                );
+
+                await test(
+                    "a quote made before the quote fee is refunded whole",
+                    func() : async () {
+                        let { api } = setup(PRICE, []);
+                        let id = quoteId(api, alice, { request("shop", PRICE) with fee = 0 });
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(PRICE - FEE)).isTrue();
                     },
                 );
 
@@ -386,12 +711,12 @@ suite(
                 );
 
                 await test(
-                    "refund returns the ckUSDC deposit less the ckUSDC fee",
+                    "refund returns the ckUSDC deposit less the quote fee and the ckUSDC fee",
                     func() : async () {
                         let { api; ledger } = ckusdcSetup(CKUSDC_PRICE);
                         let id = quoteId(api, alice, ckusdcRequest("shop"));
                         let refundTo = { owner = alice; subaccount = null };
-                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(CKUSDC_PRICE - FEE)).isTrue();
+                        expect.bool((await ShopCreationAPI.refund(api, alice, id, refundTo)) == #ok(CKUSDC_PRICE - QUOTE_FEE - FEE)).isTrue();
                         expect.bool(status(api, alice, id) == #Refunded).isTrue();
                         let ?sent = List.get(ledger.transfers, 0) else Runtime.trap("no refund");
                         expect.bool(sent.currency == #ckUSDC).isTrue();
@@ -426,6 +751,7 @@ suite(
                     slug = "shop";
                     currency = #ICP;
                     amount = PRICE;
+                    fee = QUOTE_FEE;
                     createdAt = 0;
                     expiresAt = 1_000;
                     status = #Pending;

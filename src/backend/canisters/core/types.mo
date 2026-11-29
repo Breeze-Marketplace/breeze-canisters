@@ -15,6 +15,8 @@ module {
 
     public type ShopCreationPrice = {
         usdCents : Nat;
+        /// The part of the price a refund keeps, in US cents (BRE-15). Counted in `usdCents`, not on top.
+        quoteFeeUsdCents : Nat;
         /// ICP e8s at the current exchange rate.
         icpE8s : Nat;
         /// ckUSDC (6 decimals).

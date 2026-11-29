@@ -283,7 +283,7 @@ shared ({ caller = initializer }) persistent actor class Core() = self {
         managedShopsByUser;
         slugs = shopSlugs;
         slugReservedByQuote = func(slug : Text) : Bool {
-            ShopCreationAPI.slugReserved(shopCreationState, slug, Time.now());
+            ShopCreationAPI.slugReserved(shopCreationState, slug);
         };
         ShopService = {
             createShop = ShopProvisioning.createShop;
@@ -417,6 +417,9 @@ shared ({ caller = initializer }) persistent actor class Core() = self {
         };
         shopSlugTaken = func(slug : Text) : Bool {
             ShopAPI.slugTaken(shopApi, slug);
+        };
+        shopSlugOwnedBy = func(slug : Text, owner : Principal) : Bool {
+            ShopAPI.slugOwnedBy(shopApi, slug, owner);
         };
         findShop = func(normalizedName : Text, owner : Principal) : ?Principal {
             ShopAPI.findShop(shopApi, normalizedName, owner);

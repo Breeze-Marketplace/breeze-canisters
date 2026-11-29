@@ -29,15 +29,26 @@ mixin (
     // Records a platform alert and pushes it to staff who asked (BRE-211).
     recordAlert : <system>(AlertsAPI.AlertKind) -> (),
 ) {
-    func shopCreationPriceIn(currency : ShopCreationAPI.Currency, maxRateAge : Time.Time) : async* Result<Nat, Text> {
+    /// The price and the quote fee in `currency`'s ledger units, both at the same exchange rate.
+    func shopCreationPriceIn(currency : ShopCreationAPI.Currency, maxRateAge : Time.Time) : async* Result<{ price : Nat; quoteFee : Nat }, Text> {
         let usdCents = shopCreationState.priceUsdCents;
+        let quoteFeeUsdCents = ShopCreationAPI.quoteFeeUsdCents(shopCreationState);
         switch (currency) {
-            case (#ckUSDC) { #ok(ShopCreationAPI.usdCentsToCkusdc(usdCents)) };
+            case (#ckUSDC) {
+                #ok({
+                    price = ShopCreationAPI.usdCentsToCkusdc(usdCents);
+                    quoteFee = ShopCreationAPI.usdCentsToCkusdc(quoteFeeUsdCents);
+                });
+            };
             case (#ICP) {
-                if (usdCents == 0) { return #ok(0) };
+                if (usdCents == 0) { return #ok({ price = 0; quoteFee = 0 }) };
                 switch (await* ExchangeRates.fetchWithin(exchangeRates, XRC, { class_ = #FiatCurrency; symbol = "USD" }, { class_ = #Cryptocurrency; symbol = "ICP" }, maxRateAge)) {
                     case (#ok(entry)) {
-                        #ok(ShopCreationAPI.usdCentsToE8s(usdCents, entry.xrcResponse.rate, entry.xrcResponse.metadata.decimals));
+                        let { rate; metadata } = entry.xrcResponse;
+                        #ok({
+                            price = ShopCreationAPI.usdCentsToE8s(usdCents, rate, metadata.decimals);
+                            quoteFee = ShopCreationAPI.usdCentsToE8s(quoteFeeUsdCents, rate, metadata.decimals);
+                        });
                     };
                     case (#err(#InsufficientCycles)) {
                         #err("Insufficient cycles to fetch the ICP exchange rate");
@@ -56,11 +67,12 @@ mixin (
     /// fails, however often this is called (BRE-120).
     public shared func getShopCreationPrice() : async Result<Types.ShopCreationPrice, Text> {
         let icpE8s = switch (await* shopCreationPriceIn(#ICP, ExchangeRates.CACHE_TTL)) {
-            case (#ok(amount)) { amount };
+            case (#ok({ price })) { price };
             case (#err(msg)) { return #err(msg) };
         };
         #ok({
             usdCents = shopCreationState.priceUsdCents;
+            quoteFeeUsdCents = ShopCreationAPI.quoteFeeUsdCents(shopCreationState);
             icpE8s;
             ckusdc = ShopCreationAPI.usdCentsToCkusdc(shopCreationState.priceUsdCents);
         });
@@ -73,6 +85,18 @@ mixin (
         };
         shopCreationState.priceUsdCents := usdCents;
         ignore HistoryAPI.record(history, caller, null, #shopCreationPriceSet({ usdCents }));
+        #ok;
+    };
+
+    /// Sets the quote fee in US cents: the part of the price a refund keeps, so that paying for a
+    /// shop name and then taking the money back costs something (BRE-15). It is part of the price,
+    /// not added to it, and is capped at the price. Applies to quotes made from now on. Controllers only.
+    public shared ({ caller }) func setShopCreationQuoteFee(usdCents : Nat) : async Result<(), { #Unauthorized }> {
+        if (not Principal.isController(caller)) {
+            return #err(#Unauthorized);
+        };
+        shopCreationState.quoteFeeUsdCents := usdCents;
+        ignore HistoryAPI.record(history, caller, null, #shopCreationQuoteFeeSet({ usdCents }));
         #ok;
     };
 
@@ -94,8 +118,10 @@ mixin (
         #ok;
     };
 
-    /// Quotes a hosted shop: locks the price in `currency` for 30 minutes, reserves the shop name and
-    /// URL slug (`req.slug`, or one made from the name), and returns the account to pay. Pay the quoted amount there, then call `createShop` with the quote ID.
+    /// Quotes a hosted shop: locks the price in `currency` for 30 minutes for a shop name and URL slug
+    /// (`req.slug`, or one made from the name) nobody else holds, and returns the account to pay. Pay
+    /// the quoted amount there, then call `createShop` with the quote ID. The quote doesn't hold the
+    /// name or slug until `createShop`: whoever claims a paid quote first gets them (BRE-15).
     public shared ({ caller }) func createShopQuote(req : Types.CreateShopQuoteRequest) : async Result<ShopCreationAPI.QuoteView, Types.CreateShopQuoteError> {
         if (caller.isAnonymous()) {
             return #err(#Unauthenticated);
@@ -126,8 +152,8 @@ mixin (
             };
         };
 
-        let amount = switch (await* shopCreationPriceIn(req.currency, ExchangeRates.QUOTE_MAX_AGE)) {
-            case (#ok(a)) { a };
+        let { price; quoteFee } = switch (await* shopCreationPriceIn(req.currency, ExchangeRates.QUOTE_MAX_AGE)) {
+            case (#ok(amounts)) { amounts };
             case (#err(msg)) { return #err(#PriceUnavailable(msg)) };
         };
 
@@ -140,7 +166,8 @@ mixin (
                 normalizedName;
                 slug;
                 currency = req.currency;
-                amount;
+                amount = price;
+                fee = quoteFee;
             },
         );
     };
@@ -155,7 +182,9 @@ mixin (
         Pagination.page(ShopCreationAPI.listQuotes(shopCreationApi, caller), func(q : ShopCreationAPI.QuoteView) : ShopCreationAPI.QuoteId = q.id, Pagination.descending(Nat.compare), after, limit);
     };
 
-    /// Refunds an unclaimed quote's deposit (less the ledger fee) and closes the quote. Sends it to
+    /// Refunds an unclaimed quote's deposit, less the ledger fee and the quote fee, and closes the
+    /// quote. The quote fee is refunded too when someone else's shop or claimed quote took the name
+    /// or slug, or core failed to create the shop (`#Paid`). Sends it to
     /// `to`, or to the caller's own account (`owner = caller`, no subaccount) when `to` is null:
     /// core never keeps a refund on the caller's behalf (BRE-83).
     public shared ({ caller }) func refundShopCreationQuote(quoteId : ShopCreationAPI.QuoteId, to : ?ShopCreationAPI.Account) : async Result<Nat, ShopCreationAPI.RefundError> {

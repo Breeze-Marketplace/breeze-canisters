@@ -21,6 +21,7 @@ import Logger "../../../../../lib/Logger";
 persistent actor {
     let core = Principal.fromText("uxrrr-q7777-77774-qaaaq-cai");
     let alice = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
+    let bob = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
     let shopId = Principal.fromText("uf6dk-hyaaa-aaaaq-qaaaq-cai");
     let FEE = 10_000;
     let PRICE = 5_000_000;
@@ -47,6 +48,7 @@ persistent actor {
             ledgers = mocked.ledgers;
             shopNameTaken = func(_ : Text) : Bool { false };
             shopSlugTaken = func(_ : Text) : Bool { false };
+            shopSlugOwnedBy = func(_ : Text, _ : Principal) : Bool { false };
             findShop = func(_ : Text, _ : Principal) : ?Principal {
                 registry.shop;
             };
@@ -72,6 +74,10 @@ persistent actor {
     };
 
     func newQuote(api : ShopCreationAPI.API) : Nat {
+        newQuoteFor(api, alice);
+    };
+
+    func newQuoteFor(api : ShopCreationAPI.API, owner : Principal) : Nat {
         let req = {
             name = "shop";
             description = "";
@@ -79,8 +85,9 @@ persistent actor {
             slug = "shop";
             currency = #ICP;
             amount = PRICE;
+            fee = 0;
         };
-        switch (ShopCreationAPI.createQuote(api, alice, req)) {
+        switch (ShopCreationAPI.createQuote(api, owner, req)) {
             case (#ok(view)) { view.id };
             case (#err(e)) {
                 Runtime.trap("createQuote failed: " # debug_show (e));
@@ -246,6 +253,9 @@ persistent actor {
                         expect.bool((await ShopCreationAPI.claim(api, alice, id, createsShop)) == #err(#InProgress)).isTrue();
 
                         expect.bool((await ShopCreationAPI.releaseStuck(api, id)) == #ok(#Paid)).isTrue();
+                        // A `#Paid` quote holds its name and slug, though it held neither while stuck unpaid.
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isTrue();
+                        expect.bool(ShopCreationAPI.slugUnavailable(api, "shop", bob)).isTrue();
                         expect.nat(ShopCreationAPI.listStuck(api).size()).equal(0);
                         expect.bool((await ShopCreationAPI.releaseStuck(api, id)) == #err(#NotStuck)).isTrue();
                         expect.bool((await ShopCreationAPI.claim(api, alice, id, createsShop)) == #ok(shopId)).isTrue();
@@ -260,6 +270,39 @@ persistent actor {
                         strand(api, id, #Refunding);
                         ledger.balance := 0;
                         expect.bool((await ShopCreationAPI.releaseStuck(api, id)) == #ok(#Pending)).isTrue();
+                    },
+                );
+
+                await test(
+                    "releases a funded stuck quote as pending when another user claimed its name meanwhile",
+                    func() : async () {
+                        let { api } = setup(PRICE);
+                        let id = newQuote(api);
+                        strand(api, id, #Refunding);
+                        let bobsQuote = newQuoteFor(api, bob);
+                        ignore await ShopCreationAPI.claim(api, bob, bobsQuote, failsToCreate);
+
+                        expect.bool((await ShopCreationAPI.releaseStuck(api, id)) == #ok(#Pending)).isTrue();
+                        // Bob keeps the name, and Alice can still get her money back.
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", alice)).isTrue();
+                        expect.bool((await ShopCreationAPI.claim(api, alice, id, createsShop)) == #err(#ShopNameConflict)).isTrue();
+                    },
+                );
+
+                await test(
+                    "a stuck unpaid quote doesn't take over its owner's released name",
+                    func() : async () {
+                        let { api } = setup(PRICE);
+                        // An upgrade forgot this claim's unpaid lock, so it looks like a holder.
+                        let stuck = newQuote(api);
+                        strand(api, stuck, #Creating);
+                        let paid = newQuote(api);
+                        ignore await ShopCreationAPI.claim(api, alice, paid, failsToCreate);
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isTrue();
+
+                        ignore await ShopCreationAPI.refund(api, alice, paid, refundTo);
+                        expect.bool(ShopCreationAPI.nameUnavailable(api, "shop", bob)).isFalse();
+                        expect.bool(ShopCreationAPI.slugUnavailable(api, "shop", bob)).isFalse();
                     },
                 );
 

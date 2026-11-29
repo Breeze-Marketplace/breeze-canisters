@@ -24,6 +24,10 @@ import TimeUtil "../../../../lib/Time";
 /// for `QUOTE_TTL_MINUTES`), pays it into the quote's own deposit subaccount of core, and then
 /// claims it: core creates the shop only once that subaccount covers the quote. A failed creation
 /// leaves the quote `#Paid`, so the merchant can retry without paying again, or ask for a refund.
+///
+/// An unpaid quote holds nothing: its shop name and slug are held only from the claim on (BRE-15),
+/// so whoever pays and claims first gets them. Part of the price, the quote fee, is kept when the
+/// merchant takes a refund instead of a shop (`feeKeptOnRefund`).
 module {
     public type QuoteId = Nat;
 
@@ -56,6 +60,9 @@ module {
         currency : Currency;
         /// Price in the currency's ledger units (e8s for ICP, 1e-6 for ckUSDC).
         amount : Nat;
+        /// The part of `amount` that a refund keeps, in the same units (BRE-15). 0 on quotes made
+        /// before the quote fee existed.
+        fee : Nat;
         createdAt : Time.Time;
         expiresAt : Time.Time;
         status : QuoteStatus;
@@ -73,12 +80,15 @@ module {
     public type State = {
         quotes : Map.Map<QuoteId, Quote>;
         quotesByOwner : Map.Map<Principal, [QuoteId]>;
-        /// Normalized shop name -> the quote holding it while unpaid quotes are open or a paid quote waits for its shop.
+        /// Normalized shop name -> the quote that last claimed it. It holds the name while it is
+        /// `#Creating`, `#Paid` (waiting for a retry) or `#Refunding` (`holdsName`).
         reservedNames : Map.Map<Text, QuoteId>;
         /// Slug -> the quote holding it, the same way as `reservedNames` (BRE-71).
         reservedSlugs : CoreMap.Map<Text, QuoteId>;
         var nextQuoteId : QuoteId;
         var priceUsdCents : Nat;
+        /// The quote fee in US cents, capped at the price (`quoteFeeUsdCents`).
+        var quoteFeeUsdCents : Nat;
     };
 
     public let QUOTE_TTL_MINUTES = 30;
@@ -86,6 +96,7 @@ module {
     public let CLAIM_GRACE_HOURS = 24;
     public let MAX_OPEN_QUOTES_PER_USER = 3;
     public let DEFAULT_PRICE_USD_CENTS = 1_000;
+    public let DEFAULT_QUOTE_FEE_USD_CENTS = 100;
 
     public func newState() : State {
         {
@@ -95,6 +106,7 @@ module {
             reservedSlugs = CoreMap.empty<Text, QuoteId>();
             var nextQuoteId = 0;
             var priceUsdCents = DEFAULT_PRICE_USD_CENTS;
+            var quoteFeeUsdCents = DEFAULT_QUOTE_FEE_USD_CENTS;
         };
     };
 
@@ -123,6 +135,8 @@ module {
         shopNameTaken : (Text) -> Bool;
         /// True if a shop has or had this slug.
         shopSlugTaken : (Text) -> Bool;
+        /// True if a shop `owner` owns has or had this slug.
+        shopSlugOwnedBy : (slug : Text, owner : Principal) -> Bool;
         /// The registered shop with this normalized name, if `owner` owns it. Tells whether a claim
         /// that failed or trapped got as far as registering its shop.
         findShop : (normalizedName : Text, owner : Principal) -> ?Principal;
@@ -137,6 +151,7 @@ module {
             ledgers;
             shopNameTaken;
             shopSlugTaken;
+            shopSlugOwnedBy;
             findShop;
             now;
             logger;
@@ -145,6 +160,10 @@ module {
         /// upgrade (core is stopped first), so after one a `#Creating` or `#Refunding` quote that isn't
         /// here is stuck, not busy. Each call removes its quote in `finally`.
         public let inFlight = Set.empty<QuoteId>();
+        /// Unpaid quotes a claim or refund has locked: `#Creating` before the claim sees the deposit
+        /// cover the price, or `#Refunding`. Their status says they hold their name, but they don't,
+        /// so no reservation passes to them.
+        public let lockedUnpaidQuotes = Set.empty<QuoteId>();
     };
 
     // Deposit accounts
@@ -194,17 +213,19 @@ module {
         usdCents * 10_000;
     };
 
-    // Name reservations
-
-    func isOpen(api : API, quote : Quote) : Bool {
-        isOpenAt(quote, api.now());
+    /// The quote fee new quotes get, in US cents: never more than the price, so a free shop has none.
+    public func quoteFeeUsdCents(state : State) : Nat {
+        Nat.min(state.quoteFeeUsdCents, state.priceUsdCents);
     };
 
-    func isOpenAt(quote : Quote, now : Time.Time) : Bool {
+    // Name reservations
+
+    /// True while the quote holds its shop name and slug against other users: from its claim until
+    /// its shop exists or it is refunded. An unpaid quote holds nothing (BRE-15).
+    func holdsName(quote : Quote) : Bool {
         switch (quote.status) {
-            case (#Pending) { now <= quote.expiresAt };
             case (#Paid or #Creating or #Refunding) { true };
-            case (#Created(_) or #Refunded) { false };
+            case (#Pending or #Created(_) or #Refunded) { false };
         };
     };
 
@@ -222,7 +243,7 @@ module {
         };
     };
 
-    /// True if `normalizedName` belongs to a registered shop, or another user's open quote holds it.
+    /// True if `normalizedName` belongs to a registered shop, or another user's claimed quote holds it.
     public func nameUnavailable(api : API, normalizedName : Text, owner : Principal) : Bool {
         if (api.shopNameTaken(normalizedName)) {
             return true;
@@ -232,7 +253,7 @@ module {
             case (?id) {
                 switch (Map.get(api.state.quotes, Map.nhash, id)) {
                     case (?holder) {
-                        holder.owner != owner and isOpen(api, holder)
+                        holder.owner != owner and holdsName(holder)
                     };
                     case (null) { false };
                 };
@@ -240,7 +261,7 @@ module {
         };
     };
 
-    /// True if `slug` belongs to a shop (now or before), or another user's open quote holds it.
+    /// True if `slug` belongs to a shop (now or before), or another user's claimed quote holds it.
     public func slugUnavailable(api : API, slug : Text, owner : Principal) : Bool {
         if (api.shopSlugTaken(slug)) { return true };
         switch (api.state.reservedSlugs.get(Text.compare, slug)) {
@@ -248,7 +269,7 @@ module {
             case (?id) {
                 switch (Map.get(api.state.quotes, Map.nhash, id)) {
                     case (?holder) {
-                        holder.owner != owner and isOpen(api, holder)
+                        holder.owner != owner and holdsName(holder)
                     };
                     case (null) { false };
                 };
@@ -256,23 +277,85 @@ module {
         };
     };
 
-    /// True if any open quote holds `slug` at time `now`, whoever its owner. Takes the state rather
-    /// than the API so the shop registry, built before the API, can call it.
-    public func slugReserved(state : State, slug : Text, now : Time.Time) : Bool {
+    /// True if a claimed quote holds `slug`, whoever its owner. Takes the state rather than the API
+    /// so the shop registry, built before the API, can call it.
+    public func slugReserved(state : State, slug : Text) : Bool {
         let ?id = state.reservedSlugs.get(Text.compare, slug) else return false;
         switch (Map.get(state.quotes, Map.nhash, id)) {
-            case (?holder) { isOpenAt(holder, now) };
+            case (?holder) { holdsName(holder) };
             case (null) { false };
         };
     };
 
-    /// Releases the quote's name and slug, where it still holds them.
+    func isHoldingQuote(api : API, id : QuoteId) : Bool {
+        switch (Map.get(api.state.quotes, Map.nhash, id)) {
+            case (?quote) { holdsName(quote) };
+            case (null) { false };
+        };
+    };
+
+    /// True if the reservation points at a quote other than `id` that still holds it.
+    func heldByAnotherQuote(api : API, reservation : ?QuoteId, id : QuoteId) : Bool {
+        switch (reservation) {
+            case (?holderId) {
+                holderId != id and isHoldingQuote(api, holderId)
+            };
+            case (null) { false };
+        };
+    };
+
+    /// Points the quote's name and slug at it. Where another quote still holds one (always the same
+    /// owner's: callers check `nameUnavailable` and `slugUnavailable` first), that quote keeps it.
+    func reserveName(api : API, quote : Quote) {
+        if (not heldByAnotherQuote(api, Map.get(api.state.reservedNames, Map.thash, quote.normalizedName), quote.id)) {
+            Map.set(api.state.reservedNames, Map.thash, quote.normalizedName, quote.id);
+        };
+        if (not heldByAnotherQuote(api, api.state.reservedSlugs.get(Text.compare, quote.slug), quote.id)) {
+            api.state.reservedSlugs.add(Text.compare, quote.slug, quote.id);
+        };
+    };
+
+    /// Another quote of the same owner that holds a name or slug `sameName` matches, if any.
+    func otherHoldingQuote(api : API, quote : Quote, sameName : Quote -> Bool) : ?QuoteId {
+        let ownQuoteIds = Option.get(Map.get(api.state.quotesByOwner, Map.phash, quote.owner), []);
+        ownQuoteIds.find(
+            func(otherId) {
+                otherId != quote.id and (
+                    switch (Map.get(api.state.quotes, Map.nhash, otherId)) {
+                        case (?other) {
+                            // A stuck quote may be an unpaid one whose lock an upgrade forgot
+                            // (`lockedUnpaidQuotes` is transient), so it takes nothing over.
+                            holdsName(other) and sameName(other) and not Set.contains(api.lockedUnpaidQuotes, Nat.compare, otherId) and not isStuck(api, other)
+                        };
+                        case (null) { false };
+                    }
+                );
+            }
+        );
+    };
+
+    /// Releases the quote's name and slug, where it still holds them. Another quote of the same
+    /// owner that holds the same name or slug takes it over.
     func releaseName(api : API, quote : Quote) {
         if (Map.get(api.state.reservedNames, Map.thash, quote.normalizedName) == ?quote.id) {
-            Map.delete(api.state.reservedNames, Map.thash, quote.normalizedName);
+            switch (otherHoldingQuote(api, quote, func(other) { other.normalizedName == quote.normalizedName })) {
+                case (?otherId) {
+                    Map.set(api.state.reservedNames, Map.thash, quote.normalizedName, otherId);
+                };
+                case (null) {
+                    Map.delete(api.state.reservedNames, Map.thash, quote.normalizedName);
+                };
+            };
         };
         if (api.state.reservedSlugs.get(Text.compare, quote.slug) == ?quote.id) {
-            api.state.reservedSlugs.remove(Text.compare, quote.slug);
+            switch (otherHoldingQuote(api, quote, func(other) { other.slug == quote.slug })) {
+                case (?otherId) {
+                    api.state.reservedSlugs.add(Text.compare, quote.slug, otherId);
+                };
+                case (null) {
+                    api.state.reservedSlugs.remove(Text.compare, quote.slug);
+                };
+            };
         };
     };
 
@@ -311,6 +394,8 @@ module {
         currency : Currency;
         /// Price in the currency's ledger units, from `usdCentsToE8s` / `usdCentsToCkusdc`.
         amount : Nat;
+        /// The quote fee (`quoteFeeUsdCents`) in the same units and at the same rate. Capped at `amount`.
+        fee : Nat;
     };
 
     public type CreateQuoteError = {
@@ -320,8 +405,9 @@ module {
         #TooManyOpenQuotes;
     };
 
-    /// Opens a quote and reserves its shop name. A free quote (amount 0) starts out `#Paid`.
-    /// Callers check that `caller` is a registered user.
+    /// Opens a quote for a name and slug nobody else holds. It doesn't hold them itself until it is
+    /// claimed. A free quote (amount 0) starts out `#Paid`. Callers check that `caller` is a
+    /// registered user.
     public func createQuote(api : API, caller : Principal, req : CreateQuoteRequest) : Result<QuoteView, CreateQuoteError> {
         if (nameUnavailable(api, req.normalizedName, caller)) {
             return #err(#ShopNameConflict);
@@ -335,7 +421,9 @@ module {
             ownQuoteIds,
             func(id) {
                 switch (Map.get(api.state.quotes, Map.nhash, id)) {
-                    case (?q) { q.status == #Pending and isOpen(api, q) };
+                    case (?q) {
+                        q.status == #Pending and api.now() <= q.expiresAt
+                    };
                     case (null) { false };
                 };
             },
@@ -357,6 +445,7 @@ module {
             slug = req.slug;
             currency = req.currency;
             amount = req.amount;
+            fee = Nat.min(req.fee, req.amount);
             createdAt;
             expiresAt = createdAt + TimeUtil.fromMinutes(QUOTE_TTL_MINUTES);
             status = if (req.amount == 0) { #Paid } else { #Pending };
@@ -364,8 +453,8 @@ module {
         };
         Map.set(api.state.quotes, Map.nhash, id, quote);
         Map.set(api.state.quotesByOwner, Map.phash, caller, Array.concat(ownQuoteIds, [id]));
-        Map.set(api.state.reservedNames, Map.thash, req.normalizedName, id);
-        api.state.reservedSlugs.add(Text.compare, req.slug, id);
+        // A free quote is `#Paid` already, so it holds its name like a claimed one.
+        if (quote.status == #Paid) { reserveName(api, quote) };
 
         #ok(toView(api, quote));
     };
@@ -438,11 +527,16 @@ module {
             return #err(#ShopSlugConflict);
         };
 
+        // An unpaid quote holds nothing (a refund that trapped can leave it pointed at): release it
+        // before the lock, which would make it look like a holder. It reserves the name and slug
+        // only once the deposit is known to cover the price.
+        if (quote.status == #Pending) { releaseName(api, quote) };
         // Lock the quote before the first await; `finally` unlocks it however the call ends.
         let locked = setStatus(api, quote, #Creating, quote.lastError);
         Set.add(api.inFlight, Nat.compare, id);
-        Map.set(api.state.reservedNames, Map.thash, quote.normalizedName, id);
-        api.state.reservedSlugs.add(Text.compare, quote.slug, id);
+        if (quote.status == #Paid) { reserveName(api, locked) } else {
+            Set.add(api.lockedUnpaidQuotes, Nat.compare, id);
+        };
         // What an unfinished claim leaves the quote as: `#Paid` once the deposit is known to cover it.
         var restoreTo = quote.status;
         var lastError = quote.lastError;
@@ -457,6 +551,15 @@ module {
                 if (received < quote.amount) {
                     return #err(#NotPaid({ required = quote.amount; received }));
                 };
+                // Someone else may have claimed the name or slug during the await.
+                if (nameUnavailable(api, quote.normalizedName, caller)) {
+                    return #err(#ShopNameConflict);
+                };
+                if (slugUnavailable(api, quote.slug, caller)) {
+                    return #err(#ShopSlugConflict);
+                };
+                Set.remove(api.lockedUnpaidQuotes, Nat.compare, id);
+                reserveName(api, locked);
                 restoreTo := #Paid;
             };
 
@@ -488,6 +591,7 @@ module {
             };
         } finally {
             Set.remove(api.inFlight, Nat.compare, id);
+            Set.remove(api.lockedUnpaidQuotes, Nat.compare, id);
             unlockClaim(api, id, restoreTo, lastError);
         };
     };
@@ -536,8 +640,22 @@ module {
         #LedgerError : Text;
     };
 
-    /// Sends everything in an unclaimed quote's deposit account, less the ledger fee, to `to`, and
-    /// closes the quote. Returns the amount sent. The amount comes from the live balance, so a retry
+    /// The part of a refund core keeps: the quote fee, unless the quote can't become a shop for a
+    /// reason that isn't the merchant's. Waived when another user's shop or claimed quote has the
+    /// quote's name or slug, or when the quote is `#Paid`, which it only is after core failed to
+    /// create its shop (or when it is free, with no fee). The merchant's own shop taking the name or
+    /// slug doesn't waive it: renaming a shop is free and can be undone.
+    public func feeKeptOnRefund(api : API, quote : Quote) : Nat {
+        if (quote.status == #Paid) { return 0 };
+        let nameHeldByOtherUser = nameUnavailable(api, quote.normalizedName, quote.owner) and api.findShop(quote.normalizedName, quote.owner) == null;
+        let slugHeldByOtherUser = slugUnavailable(api, quote.slug, quote.owner) and not api.shopSlugOwnedBy(quote.slug, quote.owner);
+        if (nameHeldByOtherUser or slugHeldByOtherUser) { return 0 };
+        quote.fee;
+    };
+
+    /// Sends everything in an unclaimed quote's deposit account, less the ledger fee and the kept
+    /// quote fee (`feeKeptOnRefund`), to `to`, closes the quote, and moves the kept fee to core's
+    /// main account. Returns the amount sent. The amount comes from the live balance, so a retry
     /// after a refund that went out finds nothing left to send.
     ///
     /// `finally` unlocks the quote however the call ends (BRE-68). A trap after the transfer was sent
@@ -558,6 +676,11 @@ module {
             case (#Pending or #Paid) {};
         };
 
+        // As in `claim`: the lock must not make an unpaid quote look like a holder.
+        if (quote.status == #Pending) {
+            releaseName(api, quote);
+            Set.add(api.lockedUnpaidQuotes, Nat.compare, id);
+        };
         ignore setStatus(api, quote, #Refunding, quote.lastError);
         Set.add(api.inFlight, Nat.compare, id);
         // What an unfinished refund leaves the quote as.
@@ -566,10 +689,13 @@ module {
         try {
             let balance = await api.ledgers.balanceOf(quote.currency, depositAccount(api, id));
             let fee = await api.ledgers.fee(quote.currency);
-            if (balance <= fee) {
+            // After the awaits: someone else may have claimed the name or slug meanwhile, which waives
+            // the fee. `quote` keeps the status from before the lock, so a `#Paid` quote stays exempt.
+            let keptFee = feeKeptOnRefund(api, quote);
+            if (balance <= fee + keptFee) {
                 return #err(#NothingToRefund);
             };
-            let amount : Nat = balance - fee;
+            let amount : Nat = balance - fee - keptFee;
             // A free quote needs no deposit, so it can stay `#Paid` whatever happens to the transfer.
             if (quote.amount > 0) { restoreTo := #Pending };
             let sent = await api.ledgers.transfer(
@@ -584,13 +710,16 @@ module {
             );
             switch (sent) {
                 case (#ok(_)) {
-                    switch (Map.get(api.state.quotes, Map.nhash, id)) {
+                    let refunded = switch (Map.get(api.state.quotes, Map.nhash, id)) {
                         case (?live) {
-                            releaseName(api, setStatus(api, live, #Refunded, null));
+                            let closed = setStatus(api, live, #Refunded, null);
+                            releaseName(api, closed);
+                            closed;
                         };
-                        case (null) {};
+                        case (null) { quote };
                     };
                     api.logger.info("Refunded quote " # Nat.toText(id) # ": " # Nat.toText(amount));
+                    if (keptFee > 0) { await sweep(api, refunded) };
                     #ok(amount);
                 };
                 case (#err(msg)) {
@@ -605,6 +734,7 @@ module {
             #err(#LedgerError(Error.message(e)));
         } finally {
             Set.remove(api.inFlight, Nat.compare, id);
+            Set.remove(api.lockedUnpaidQuotes, Nat.compare, id);
             switch (Map.get(api.state.quotes, Map.nhash, id)) {
                 case (?live) {
                     if (live.status == #Refunding) {
@@ -639,8 +769,8 @@ module {
     };
 
     /// Unlocks a stuck quote (see `listStuck`) and returns its new status: `#Created` if its shop is
-    /// registered, otherwise `#Paid` if its deposit covers the price and `#Pending` if not, so the
-    /// merchant can claim or refund it again. Callers check that the caller is an admin.
+    /// registered, otherwise `#Paid` if its deposit covers the price and its name and slug are still
+    /// free, and `#Pending` if not, so the merchant can claim or refund it again. Callers check that the caller is an admin.
     public func releaseStuck(api : API, id : QuoteId) : async Result<QuoteStatus, ReleaseError> {
         let ?quote = Map.get(api.state.quotes, Map.nhash, id) else return #err(#NotFound);
         if (Set.contains(api.inFlight, Nat.compare, id)) {
@@ -663,20 +793,28 @@ module {
             } catch (e) {
                 return #err(#LedgerError(Error.message(e)));
             };
-            let status = if (balance >= quote.amount) { #Paid } else {
-                #Pending;
-            };
             switch (Map.get(api.state.quotes, Map.nhash, id)) {
                 case (?live) {
                     if (live.status != #Creating and live.status != #Refunding) {
                         return #err(#NotStuck);
                     };
-                    ignore setStatus(api, live, status, live.lastError);
+                    // `#Paid` holds the name and slug, so the quote gets it only where they are
+                    // still free: a stuck unpaid quote held neither.
+                    let canHoldName = not nameUnavailable(api, live.normalizedName, live.owner) and not slugUnavailable(api, live.slug, live.owner);
+                    let status = if (balance >= quote.amount and canHoldName) {
+                        #Paid;
+                    } else {
+                        #Pending;
+                    };
+                    let released = setStatus(api, live, status, live.lastError);
+                    if (status == #Paid) { reserveName(api, released) } else {
+                        releaseName(api, released);
+                    };
+                    api.logger.warning("Released stuck quote " # Nat.toText(id) # " as " # debug_show (status));
+                    #ok(status);
                 };
-                case (null) { return #err(#NotFound) };
+                case (null) { #err(#NotFound) };
             };
-            api.logger.warning("Released stuck quote " # Nat.toText(id) # " as " # debug_show (status));
-            #ok(status);
         } finally {
             Set.remove(api.inFlight, Nat.compare, id);
         };

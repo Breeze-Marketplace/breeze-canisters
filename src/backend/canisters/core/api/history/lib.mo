@@ -25,7 +25,12 @@ module {
         #shopSlugChanged : { slug : Text };
         #vaultLinked : { vault : ?Principal };
         // Upgrades and releases
-        #upgraded : { canister : Principal; name : WasmName; version : Version; outcome : Outcome };
+        #upgraded : {
+            canister : Principal;
+            name : WasmName;
+            version : Version;
+            outcome : Outcome;
+        };
         #snapshotRestored : { canister : Principal; outcome : Outcome };
         #canisterStarted : { canister : Principal; outcome : Outcome };
         #canaryEligibilitySet : { eligible : Bool };
@@ -47,6 +52,7 @@ module {
         #roleUnassigned : { principal : Principal; roleId : Nat };
         // Settings
         #shopCreationPriceSet : { usdCents : Nat };
+        #shopCreationQuoteFeeSet : { usdCents : Nat };
         #shopCallFeesEnforcedSet : { enforced : Bool };
         #stuckQuoteReleased : { quoteId : Nat };
     };

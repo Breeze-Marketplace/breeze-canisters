@@ -43,6 +43,7 @@ func setup(balance : Nat) : Setup {
         shopSlugTaken = func(slug : Text) : Bool {
             Set.contains(shopSlugs, Text.compare, slug);
         };
+        shopSlugOwnedBy = func(_ : Text, _ : Principal) : Bool { false };
         findShop = func(_ : Text, _ : Principal) : ?Principal { null };
         now = func() : Time.Time { clock.now };
         logger = MockLogger.bind(MockLogger.new(core));
@@ -58,6 +59,7 @@ func request(name : Text, slug : Text) : ShopCreationAPI.CreateQuoteRequest {
         slug;
         currency = #ICP;
         amount = PRICE;
+        fee = 0;
     };
 };
 
@@ -72,11 +74,15 @@ func createsShop(_ : ShopCreationAPI.Quote) : async Result<Principal, Text> {
     #ok(shopId);
 };
 
+func failsToCreate(_ : ShopCreationAPI.Quote) : async Result<Principal, Text> {
+    #err("out of cycles");
+};
+
 await suite(
     "Quote slugs",
     func() : async () {
         await test(
-            "a quote reserves its slug against other users' quotes",
+            "an unpaid quote doesn't hold its slug (BRE-15)",
             func() : async () {
                 let { api } = setup(0);
                 let id = quoteId(api, alice, request("one", "heron"));
@@ -84,11 +90,22 @@ await suite(
                     case (?view) { expect.text(view.slug).equal("heron") };
                     case null { assert false };
                 };
+                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron")).isFalse();
+                ignore quoteId(api, bob, request("two", "heron"));
+            },
+        );
+
+        await test(
+            "a claimed quote reserves its slug against other users' quotes",
+            func() : async () {
+                let { api } = setup(PRICE);
+                let id = quoteId(api, alice, request("one", "heron"));
+                ignore await ShopCreationAPI.claim(api, alice, id, failsToCreate);
                 expect.bool(ShopCreationAPI.createQuote(api, bob, request("two", "heron")) == #err(#ShopSlugConflict)).isTrue();
                 expect.bool(ShopCreationAPI.slugUnavailable(api, "heron", bob)).isTrue();
                 // The same user may ask again for their own slug.
                 expect.bool(ShopCreationAPI.slugUnavailable(api, "heron", alice)).isFalse();
-                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron", api.now())).isTrue();
+                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron")).isTrue();
             },
         );
 
@@ -102,26 +119,16 @@ await suite(
         );
 
         await test(
-            "an expired unpaid quote no longer holds its slug",
-            func() : async () {
-                let { api; clock } = setup(0);
-                ignore quoteId(api, alice, request("one", "heron"));
-                clock.now += TimeUtil.fromMinutes(ShopCreationAPI.QUOTE_TTL_MINUTES + 1);
-                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron", api.now())).isFalse();
-                ignore quoteId(api, bob, request("two", "heron"));
-            },
-        );
-
-        await test(
             "a refund releases the slug",
             func() : async () {
                 let { api } = setup(PRICE);
                 let id = quoteId(api, alice, request("one", "heron"));
+                ignore await ShopCreationAPI.claim(api, alice, id, failsToCreate);
                 switch (await ShopCreationAPI.refund(api, alice, id, { owner = alice; subaccount = null })) {
                     case (#ok(_)) {};
                     case (#err(e)) { Runtime.trap(debug_show (e)) };
                 };
-                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron", api.now())).isFalse();
+                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron")).isFalse();
                 ignore quoteId(api, bob, request("two", "heron"));
             },
         );
@@ -142,7 +149,7 @@ await suite(
                     },
                 );
                 expect.bool(res == #ok(shopId)).isTrue();
-                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron", api.now())).isFalse();
+                expect.bool(ShopCreationAPI.slugReserved(api.state, "heron")).isFalse();
                 // The shop has it now, so it's still not free.
                 expect.bool(ShopCreationAPI.slugUnavailable(api, "heron", bob)).isTrue();
             },
@@ -153,7 +160,7 @@ await suite(
             func() : async () {
                 let { api; clock; shopSlugs } = setup(PRICE);
                 let id = quoteId(api, alice, request("one", "heron"));
-                // The quote expired unpaid and someone else's shop took the slug; then alice paid within the grace period.
+                // Someone else's shop took the slug while alice's quote was unpaid; then she paid within the grace period.
                 clock.now += TimeUtil.fromMinutes(ShopCreationAPI.QUOTE_TTL_MINUTES + 1);
                 Set.add(shopSlugs, Text.compare, "heron");
                 expect.bool((await ShopCreationAPI.claim(api, alice, id, createsShop)) == #err(#ShopSlugConflict)).isTrue();

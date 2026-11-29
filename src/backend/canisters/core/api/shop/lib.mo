@@ -482,6 +482,15 @@ module {
         api.slugs.bySlug.containsKey(Text.compare, slug);
     };
 
+    /// True if a registered shop that `owner` owns has or had `slug`.
+    public func slugOwnedBy(api : API, slug : Text, owner : Principal) : Bool {
+        let ?shopId = api.slugs.bySlug.get(Text.compare, slug) else return false;
+        switch (Map.get(api.shopRegistry, Map.phash, shopId)) {
+            case (?item) { item.owner == owner };
+            case (null) { false };
+        };
+    };
+
     /// True if `slug` is free for `shopId` (null: a shop not created yet): no other shop has or had
     /// it, and no open quote holds it. A shop's own earlier slugs are free for it.
     public func slugAvailable(api : API, slug : Text, shopId : ?Principal) : Bool {
