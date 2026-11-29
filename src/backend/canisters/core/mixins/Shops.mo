@@ -29,7 +29,6 @@ mixin (
     history : HistoryAPI.State,
     // Records a platform alert and pushes it to staff who asked (BRE-211).
     recordAlert : <system>(AlertsAPI.AlertKind) -> (),
-    coreId : Principal,
     productPages : ShopAPI.SyncShopProductsHooks,
     // Drops how far core read an unregistered shop's order log (BRE-203).
     forgetShopOrders : (shopId : Principal) -> (),
@@ -54,7 +53,7 @@ mixin (
                     let shop = actor (canisterId.toText()) : ShopInterface.Shop;
                     await (with timeout = ShopAPI.REGISTER_CALL_TIMEOUT_SECONDS) shop.getShopDetails();
                 };
-                subscribeToShopEvents = ShopEvents.subscriber(coreId);
+                subscribeToShopEvents = ShopEvents.subscribe;
             },
         );
         if (res == #ok) {
@@ -78,23 +77,29 @@ mixin (
         res;
     };
 
+    type PublicShopPage = Pagination.Page<ShopAPI.PublicShopInfo, Principal>;
+
     /// Shops registered in the marketplace, for browsing, a page at a time in canister ID order (see
     /// `lib/Pagination`: pass `next` back as `after`).
-    public query func listShops(after : ?Principal, limit : ?Nat) : async Pagination.Page<ShopAPI.PublicShopInfo, Principal> {
+    public query func listShops(after : ?Principal, limit : ?Nat) : async PublicShopPage {
         ShopAPI.listShops(shopApi, after, limit);
     };
+
+    type ArtistShopPage = Pagination.Page<ShopAPI.ArtistShopInfo, Principal>;
 
     /// Shops shown as artist pages, for the marketplace's Music page (BRE-201), a page at a time in
     /// canister ID order: pass `next` back as `after`. Shops trust_safety hid are left out, so a page
     /// can be short, or empty with a `next`. Empty until core has first copied the hidden shops from
     /// product_index, two minutes after the upgrade that added this (BRE-201).
-    public query func listArtistShops(after : ?Principal, limit : ?Nat) : async Pagination.Page<ShopAPI.ArtistShopInfo, Principal> {
+    public query func listArtistShops(after : ?Principal, limit : ?Nat) : async ArtistShopPage {
         ShopAPI.listArtistShops(shopApi, after, limit);
     };
 
+    type SetShopVisibilityResult = Result<(), Text>;
+
     /// Hides a shop from, or shows it again in, core's public listings of artists. Only trust_safety
     /// calls it, with each moderator's decision it also sends product_index.
-    public shared ({ caller }) func setShopVisibility(shopId : Principal, visibility : ShopAPI.ShopVisibility) : async Result<(), Text> {
+    public shared ({ caller }) func setShopVisibility(shopId : Principal, visibility : ShopAPI.ShopVisibility) : async SetShopVisibilityResult {
         if (not Siblings.isTrustSafety<system>(caller)) {
             return #err("Unauthorized");
         };
@@ -114,9 +119,11 @@ mixin (
         ShopAPI.getSlugs(shopApi, ids);
     };
 
+    type SetShopSlugResult = Result<Text, ShopAPI.SetShopSlugError>;
+
     /// Changes a shop's URL slug. Only the shop's owner (as core's registry records it). Its old slug
     /// keeps leading to it, and no other shop can get it; a shop holds at most 10 slugs.
-    public shared ({ caller }) func setShopSlug(shopId : Principal, slug : Text) : async Result<Text, ShopAPI.SetShopSlugError> {
+    public shared ({ caller }) func setShopSlug(shopId : Principal, slug : Text) : async SetShopSlugResult {
         let result = ShopAPI.setShopSlug(shopApi, caller, shopId, slug);
         switch (result) {
             case (#ok(canonical)) ignore HistoryAPI.record(history, caller, ?shopId, #shopSlugChanged({ slug = canonical }));
@@ -125,21 +132,26 @@ mixin (
         result;
     };
 
+    type AdminShopPage = Pagination.Page<ShopCanistersAPI.AdminShopInfo, ShopCanistersAPI.RegistryCursor>;
+    type ListShopRegistryResult = Result<AdminShopPage, { #Unauthorized }>;
+
     /// Every registered shop with its owner, vault, who controls them (`control`, BRE-79), and the
     /// wasm version core last installed on the shop and its vault (null when unknown: shops created
     /// before versions were recorded, shops registered with `registerShop`, and self-managed
     /// shops). A page at a time, by name. Needs `Shops.View`.
-    public query ({ caller }) func listShopRegistry(after : ?ShopCanistersAPI.RegistryCursor, limit : ?Nat) : async Result<Pagination.Page<ShopCanistersAPI.AdminShopInfo, ShopCanistersAPI.RegistryCursor>, { #Unauthorized }> {
+    public query ({ caller }) func listShopRegistry(after : ?ShopCanistersAPI.RegistryCursor, limit : ?Nat) : async ListShopRegistryResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.shopsView)) {
             return #err(#Unauthorized);
         };
         #ok(ShopCanistersAPI.page(shopCanistersState, shopApi.shopRegistry, shopApi.shopsByDisplayName, func(id : Principal) : HandoverAPI.ControlStatus = HandoverAPI.status(handoverState, id), after, limit));
     };
 
+    type LinkShopVaultResult = Result<?Principal, ShopCanistersAPI.LinkShopVaultError or { #Unauthorized }>;
+
     /// Asks a registered shop for its vault and records it, for shops whose vault core didn't record
     /// (created before it did, or added with `registerShop`). Returns the vault, or null if the shop
     /// has none. Needs `Shops.Manage`.
-    public shared ({ caller }) func linkShopVault(shopId : Principal) : async Result<?Principal, ShopCanistersAPI.LinkShopVaultError or { #Unauthorized }> {
+    public shared ({ caller }) func linkShopVault(shopId : Principal) : async LinkShopVaultResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.shopsManage)) {
             return #err(#Unauthorized);
         };
@@ -164,9 +176,11 @@ mixin (
         };
     };
 
+    type UnregisterShopResult = Result<(), Text>;
+
     /// Unregisters a shop canister from the marketplace: the shop's owner (as core's registry records
     /// it) or an admin. Idempotent for an admin; BRE-119.
-    public shared ({ caller }) func unregisterShop(canisterId : Principal) : async Result<(), Text> {
+    public shared ({ caller }) func unregisterShop(canisterId : Principal) : async UnregisterShopResult {
         let result = ShopAPI.unregisterShopAs(shopApi, caller, AdminAPI.has(adminApi, caller, PlatformPermissions.shopsManage), canisterId);
         if (result == #ok) {
             forgetShopOrders(canisterId);
@@ -175,12 +189,21 @@ mixin (
         result;
     };
 
-    /// Called by a Shop canister after updating its public details so the marketplace home list stays in sync.
-    /// Every caller must attach `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
+    /// Called by a Shop canister after updating its public details so the marketplace home list stays in
+    /// sync: the shop's `ShopDetailsUpdated` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+    /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
+    public shared ({ caller }) func onShopDetailsUpdated(event : ShopInterface.ShopDetailsUpdatedEvent) : async () {
+        await* ShopCallFeesAPI.chargeOrReject<system>(callFees);
+        ShopAPI.syncShopDetails(shopApi, caller, event);
+    };
+
+    /// Same as `onShopDetailsUpdated`. Kept for shops from before BRE-233, which call the function reference core subscribed with.
     public shared ({ caller }) func syncShopDetails(event : ShopInterface.ShopDetailsUpdatedEvent) : async () {
         await* ShopCallFeesAPI.chargeOrReject<system>(callFees);
         ShopAPI.syncShopDetails(shopApi, caller, event);
     };
+
+    type SyncShopProductsResult = Result<ShopAPI.ProductSyncSummary, ShopAPI.SyncShopProductsError>;
 
     /// Replaces a shop's slice of the marketplace product index with what the shop has now: core
     /// reads the shop's products a page at a time, sends each page to product_index, then removes the
@@ -188,15 +211,22 @@ mixin (
     /// each page (up to `MAX_SYNC_PAGES`), so a shop calling it on itself could repeat it for free (BRE-118).
     public shared ({ caller }) func syncShopProducts(
         shopId : Principal
-    ) : async Result<ShopAPI.SyncShopProductsResult, ShopAPI.SyncShopProductsError> {
+    ) : async SyncShopProductsResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.shopsManage)) {
             return #err(#Unauthorized);
         };
         await ShopAPI.syncShopProducts(shopApi, shopId, productPages);
     };
 
-    /// Called by a Shop canister after updating a product so the marketplace index stays in sync.
-    /// Every caller must attach `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
+    /// Called by a Shop canister after updating a product so the marketplace index stays in sync: the
+    /// shop's `ProductUpdated` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+    /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
+    public shared ({ caller }) func onProductUpdated(event : ShopInterface.ProductUpdatedEvent) : async () {
+        await* ShopCallFeesAPI.chargeOrReject<system>(callFees);
+        await ShopAPI.syncUpdatedProduct(shopApi, caller, event);
+    };
+
+    /// Same as `onProductUpdated`. Kept for shops from before BRE-233, which call the function reference core subscribed with.
     public shared ({ caller }) func syncUpdatedProduct(
         event : ShopInterface.ProductUpdatedEvent
     ) : async () {
@@ -204,8 +234,15 @@ mixin (
         await ShopAPI.syncUpdatedProduct(shopApi, caller, event);
     };
 
-    /// Called by a Shop canister after deleting a product so the marketplace index stays in sync.
-    /// Every caller must attach `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
+    /// Called by a Shop canister after deleting a product so the marketplace index stays in sync: the
+    /// shop's `ProductDeleted` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+    /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
+    public shared ({ caller }) func onProductDeleted(event : ShopInterface.ProductDeletedEvent) : async () {
+        await* ShopCallFeesAPI.chargeOrReject<system>(callFees);
+        await ShopAPI.syncDeletedProduct(shopApi, caller, event);
+    };
+
+    /// Same as `onProductDeleted`. Kept for shops from before BRE-233, which call the function reference core subscribed with.
     public shared ({ caller }) func syncDeletedProduct(
         event : ShopInterface.ProductDeletedEvent
     ) : async () {
@@ -220,9 +257,11 @@ mixin (
         ShopAPI.addManagedShop(shopApi, caller, shopCanisterId, func p = Map.has(userRegistry, Map.phash, p));
     };
 
+    type UserShopPage = Pagination.Page<ShopAPI.UserShopInfo, Principal>;
+
     /// Shops the caller manages (owns or was given access to), for the user dashboard, a page at a
     /// time in canister ID order.
-    public query ({ caller }) func getUserShops(after : ?Principal, limit : ?Nat) : async Pagination.Page<ShopAPI.UserShopInfo, Principal> {
+    public query ({ caller }) func getUserShops(after : ?Principal, limit : ?Nat) : async UserShopPage {
         Pagination.page(ShopAPI.getUserShops(shopApi, caller), func(s : ShopAPI.UserShopInfo) : Principal = s.canisterId, Principal.compare, after, limit);
     };
 };

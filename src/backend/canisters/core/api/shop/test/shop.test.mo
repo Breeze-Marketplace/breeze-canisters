@@ -1149,7 +1149,7 @@ suite(
                         let mocked = mockProductIndex(null);
                         let api = syncApi(mocked.productIndex);
                         let pages = catalog(6, 3);
-                        var second : ?Result<ShopAPI.SyncShopProductsResult, ShopAPI.SyncShopProductsError> = null;
+                        var second : ?Result<ShopAPI.ProductSyncSummary, ShopAPI.SyncShopProductsError> = null;
                         let racing = func(id : Principal, after : ?ShopInterface.ProductId) : async ShopAPI.ProductsPage {
                             let page = await pages(id, after);
                             if (after == null) {

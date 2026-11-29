@@ -31,7 +31,7 @@ import TimeUtil "../../../../lib/Time";
 module {
     public type QuoteId = Nat;
 
-    public type Currency = { #ICP; #ckUSDC };
+    public type QuoteCurrency = { #ICP; #ckUSDC };
 
     public type Account = { owner : Principal; subaccount : ?Blob };
 
@@ -57,7 +57,7 @@ module {
         /// The shop's URL slug, reserved with the name (BRE-71). Empty on quotes settled before
         /// slugs existed.
         slug : Text;
-        currency : Currency;
+        currency : QuoteCurrency;
         /// Price in the currency's ledger units (e8s for ICP, 1e-6 for ckUSDC).
         amount : Nat;
         /// The part of `amount` that a refund keeps, in the same units (BRE-15). 0 on quotes made
@@ -111,11 +111,11 @@ module {
     };
 
     public type Ledgers = {
-        balanceOf : (Currency, Account) -> async Nat;
-        fee : (Currency) -> async Nat;
+        balanceOf : (QuoteCurrency, Account) -> async Nat;
+        fee : (QuoteCurrency) -> async Nat;
         /// Transfers `amount` (fee on top) from core's `fromSubaccount`, with `createdAtTime` as the
         /// ICRC-1 `created_at_time`, so the ledger rejects a repeat of the same transfer. Returns the block index.
-        transfer : (Currency, TransferArgs) -> async Result<Nat, Text>;
+        transfer : (QuoteCurrency, TransferArgs) -> async Result<Nat, Text>;
     };
 
     public type TransferArgs = {
@@ -391,7 +391,7 @@ module {
         normalizedName : Text;
         /// A valid slug (`Slug.validate`); `createQuote` checks it's free.
         slug : Text;
-        currency : Currency;
+        currency : QuoteCurrency;
         /// Price in the currency's ledger units, from `usdCentsToE8s` / `usdCentsToCkusdc`.
         amount : Nat;
         /// The quote fee (`quoteFeeUsdCents`) in the same units and at the same rate. Capped at `amount`.

@@ -239,10 +239,24 @@ module {
             physicalLocation : ?ShopLocation;
             showPhysicalLocation : Bool;
         };
-        subscribeToShopDetailsUpdated : (callback : ShopDetailsUpdatedEventListener) -> async ();
-        subscribeToProductUpdated : (callback : ProductUpdatedEventListener) -> async ();
-        subscribeToProductDeleted : (callback : ProductDeletedEventListener) -> async ();
-        subscribeToOrderUpdated : (callback : OrderUpdatedEventListener) -> async ();
+        /// Whether the shop page is a storefront or an artist page. Missing before BRE-197; null for
+        /// a presentation this interface doesn't know.
+        getShopPresentation : query () -> async {
+            presentation : ?ShopPresentation;
+        };
+        /// The standards the shop implements (BRE-193). Missing on shop versions from before it.
+        icrc10_supported_standards : query () -> async [{
+            name : Text;
+            url : Text;
+        }];
+        /// Subscribe the caller: the shop calls the caller's `onShopDetailsUpdated`,
+        /// `onProductUpdated`, `onProductDeleted` or `onOrderUpdated` with each event, typed as the
+        /// matching `…EventListener` above (BRZ-SHOP-EVENTS-1, BRE-233). Shop versions from before
+        /// BRE-233 take a function reference instead.
+        subscribeToShopDetailsUpdated : () -> async ();
+        subscribeToProductUpdated : () -> async ();
+        subscribeToProductDeleted : () -> async ();
+        subscribeToOrderUpdated : () -> async ();
         /// Missing on shop versions from before BRE-195: calling it there fails.
         getMyEventSubscriptions : query () -> async [EventKind];
         /// The shop's order log after `after`, oldest first. Missing before BRE-133; an empty page

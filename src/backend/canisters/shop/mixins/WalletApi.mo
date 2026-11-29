@@ -24,16 +24,21 @@ import {
 /// first install and never reassigned, so the mixin can hold it. `orders` is read to tell whose funds
 /// an order's payment subaccount holds (BRE-31). `withdrawalAddresses` is the Owner's address book (BRE-150).
 mixin (wallet : Wallet.Wallet, orders : Map.Map<OrderId, Order>, withdrawalAddresses : WithdrawalAddresses.Book, authService : AuthService.AuthService, shopId : Principal, logger : Logger.BoundLogger) {
+    /// A wallet account as `listWalletAccounts` shows it. Named so the ICRC-1 `Account` keeps its name.
+    type WalletAccount = Wallet.Account.Account;
+
     /// Owner or Admin: main canister ledger account plus tracked subaccounts with live `icrc1_balance_of` balances.
-    public query ({ caller }) func listWalletAccounts() : async [Wallet.Account.Account] {
+    public query ({ caller }) func listWalletAccounts() : async [WalletAccount] {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.fundsView)) {
             return [];
         };
         return Wallet.listAccounts(wallet);
     };
 
+    type RemoveWalletAccountResult = Result<(), { #NotFoundError : Text; #Unauthorized : Text; #NonZeroBalanceError : { msg : Text; balance : Nat } }>;
+
     /// Removes an account from the tracked set. Allowed only when the account balance is 0 and caller is the shop owner.
-    public shared ({ caller }) func removeWalletAccount(accountId : Text) : async Result<(), { #NotFoundError : Text; #Unauthorized : Text; #NonZeroBalanceError : { msg : Text; balance : Nat } }> {
+    public shared ({ caller }) func removeWalletAccount(accountId : Text) : async RemoveWalletAccountResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop owner can remove wallet accounts"));
         };
@@ -45,10 +50,12 @@ mixin (wallet : Wallet.Wallet, orders : Map.Map<OrderId, Order>, withdrawalAddre
         result;
     };
 
+    type TransferFundsToMainResult = Result<(), [TranferFundsToMainError]>;
+
     /// Transfers all funds from the account identified by accountId to the store's main account. Callable only by the shop owner.
     /// An order's payment subaccount can be swept only once the order is paid: before that the funds are the
     /// buyer's payment in progress, and after a cancellation they are the buyer's to reclaim (`#InvalidStatus`).
-    public shared ({ caller }) func transferFundsToMain(accountId : Text) : async Result<(), [TranferFundsToMainError]> {
+    public shared ({ caller }) func transferFundsToMain(accountId : Text) : async TransferFundsToMainResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err([#Unauthorized("Only the shop owner can transfer funds to main account")]);
         };
@@ -135,9 +142,11 @@ mixin (wallet : Wallet.Wallet, orders : Map.Map<OrderId, Order>, withdrawalAddre
     /// withdrawals can't both spend the same balance. Transient: an upgrade waits for calls to finish.
     private transient var withdrawing = false;
 
+    type GetWithdrawableBalancesResult = Result<[{ token : Wallet.Token; balance : Nat; fee : Nat }], { #Unauthorized : Text }>;
+
     /// Owner or Admin: the main account's balance and the ledger fee for each token, as `withdrawFunds`
     /// sees them. An update call, since it reads both ledgers; refused callers get no ledger calls.
-    public shared ({ caller }) func getWithdrawableBalances() : async Result<[{ token : Wallet.Token; balance : Nat; fee : Nat }], { #Unauthorized : Text }> {
+    public shared ({ caller }) func getWithdrawableBalances() : async GetWithdrawableBalancesResult {
         if (caller.isAnonymous() or not AuthService.hasPermission(authService, caller, ShopPermissions.fundsView)) {
             return #err(#Unauthorized("Only the shop owner or an admin can view withdrawable balances"));
         };
@@ -156,6 +165,8 @@ mixin (wallet : Wallet.Wallet, orders : Map.Map<OrderId, Order>, withdrawalAddre
         #ok(List.toArray(balances));
     };
 
+    type WithdrawFundsResult = Result<{ blockIndex : Nat; amount : Nat }, Withdrawals.WithdrawError>;
+
     /// Owner only: sends `token` ("ICP" or "ckUSDC") from the shop's main account to `to`, an ICRC-1
     /// account outside this shop. `amount` is in the token's smallest unit; null sends everything the
     /// main account holds minus the ledger fee, read from the ledger at call time. The fee is paid on top.
@@ -168,7 +179,7 @@ mixin (wallet : Wallet.Wallet, orders : Map.Map<OrderId, Order>, withdrawalAddre
         to : Withdrawals.Destination,
         amount : ?Nat,
         createdAtTime : ?Nat64,
-    ) : async Result<{ blockIndex : Nat; amount : Nat }, Withdrawals.WithdrawError> {
+    ) : async WithdrawFundsResult {
         if (caller.isAnonymous() or not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop owner can withdraw funds"));
         };
@@ -231,10 +242,12 @@ mixin (wallet : Wallet.Wallet, orders : Map.Map<OrderId, Order>, withdrawalAddre
         WithdrawalAddresses.list(withdrawalAddresses);
     };
 
+    type SaveWithdrawalAddressResult = Result<WithdrawalAddresses.WithdrawalAddress, WithdrawalAddresses.SaveAddressError>;
+
     /// Owner only: saves `to` with `name`, or renames it if it's already saved. At most
     /// `WithdrawalAddresses.MAX_ADDRESSES`, each name at most `MAX_NAME_CHARS` characters.
     /// `withdrawFunds` doesn't require a saved address.
-    public shared ({ caller }) func saveWithdrawalAddress(to : Withdrawals.Destination, name : Text) : async Result<WithdrawalAddresses.WithdrawalAddress, WithdrawalAddresses.SaveAddressError> {
+    public shared ({ caller }) func saveWithdrawalAddress(to : Withdrawals.Destination, name : Text) : async SaveWithdrawalAddressResult {
         if (caller.isAnonymous() or not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop owner can save withdrawal addresses"));
         };
@@ -248,8 +261,10 @@ mixin (wallet : Wallet.Wallet, orders : Map.Map<OrderId, Order>, withdrawalAddre
         result;
     };
 
+    type RemoveWithdrawalAddressResult = Result<(), WithdrawalAddresses.RemoveError>;
+
     /// Owner only: removes `to` from the saved withdrawal addresses.
-    public shared ({ caller }) func removeWithdrawalAddress(to : Withdrawals.Destination) : async Result<(), WithdrawalAddresses.RemoveError> {
+    public shared ({ caller }) func removeWithdrawalAddress(to : Withdrawals.Destination) : async RemoveWithdrawalAddressResult {
         if (caller.isAnonymous() or not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop owner can remove withdrawal addresses"));
         };

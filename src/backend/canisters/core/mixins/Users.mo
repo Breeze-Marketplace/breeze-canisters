@@ -12,10 +12,12 @@ mixin (
     maxUsers : Nat,
     onUserRegistered : <system>(Principal) -> (),
 ) {
+    type CreateUserResult = Result<(), { #Unauthenticated; #UserAlreadyExists; #AnonymousOwner; #InsufficientCycles : Text; #RateLimited }>;
+
     /// Registers the caller as a user in the system. Required before creating or managing shops.
     /// A principal costs nothing to make, so new registrations come out of a budget shared by all
     /// callers and stop at a hard cap (`#RateLimited`, BRE-120); an existing user is never refused.
-    public shared ({ caller }) func createUser() : async Result<(), { #Unauthenticated; #UserAlreadyExists; #AnonymousOwner; #InsufficientCycles : Text; #RateLimited }> {
+    public shared ({ caller }) func createUser() : async CreateUserResult {
         if (caller.isAnonymous()) {
             return #err(#Unauthenticated);
         };

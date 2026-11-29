@@ -50,6 +50,10 @@ type Valut =
    /// Serves a private asset and consumes its ticket. No `http_request` asks for an upgrade, so only
    /// direct callers get here.
    http_request_update: (request: HttpRequest) -> (HttpResponse);
+   /// The standards this canister implements: ICRC-10 and the Breeze standards (`BRZ-*`) whose
+   /// methods it has. Fixed for a given wasm version, so clients may cache it per version. No caller
+   /// check: it is the same for everyone.
+   icrc10_supported_standards: () -> (vec Standard) query;
    /// Writers see every asset; anyone else sees public ones only.
    list: (arg: record {}) -> (vec AssetDetails) query;
    /// Who can write. Writers only. An update, like the stock asset canister's.
@@ -105,6 +109,11 @@ type StreamingCallbackHttpResponse =
  record {
    body: blob;
    token: opt StreamingCallbackToken;
+ };
+type Standard = 
+ record {
+   name: text;
+   url: text;
  };
 type SetAssetContentArguments = 
  record {

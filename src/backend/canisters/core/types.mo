@@ -28,7 +28,7 @@ module {
         description : Text;
         /// The shop's URL slug (BRE-71). Null: core makes one from the name (see `suggestShopSlug`).
         slug : ?Text;
-        currency : ShopCreationAPI.Currency;
+        currency : ShopCreationAPI.QuoteCurrency;
     };
 
     public type CheckShopSlugError = {

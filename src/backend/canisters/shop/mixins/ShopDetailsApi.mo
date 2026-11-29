@@ -24,15 +24,17 @@ mixin (profile : ShopProfile, presentation : PresentationSettings, authService :
         };
     };
 
-    /// Storefront-facing name, description, media URLs, and location visibility filtered by caller role.
-    public shared query ({ caller }) func getShopDetails() : async {
+    type ShopDetails = {
         name : Text;
         description : Text;
         logoUrl : ?Text;
         bannerImageUrl : ?Text;
         physicalLocation : ?ShopLocation;
         showPhysicalLocation : Bool;
-    } {
+    };
+
+    /// Storefront-facing name, description, media URLs, and location visibility filtered by caller role.
+    public shared query ({ caller }) func getShopDetails() : async ShopDetails {
         return {
             name = profile.name;
             description = profile.description;
@@ -42,6 +44,8 @@ mixin (profile : ShopProfile, presentation : PresentationSettings, authService :
             showPhysicalLocation = profile.showPhysicalLocation;
         };
     };
+
+    type UpdateShopDetailsResult = Result<(), { #Unauthorized : Text }>;
 
     /// Patches shop metadata, optional physical location, and public location flag; notifies shop-details subscribers. Owner or Admin.
     public shared ({ caller }) func updateShopDetails(
@@ -56,7 +60,7 @@ mixin (profile : ShopProfile, presentation : PresentationSettings, authService :
             };
             showPhysicalLocation : ?Bool;
         }
-    ) : async Result<(), { #Unauthorized : Text }> {
+    ) : async UpdateShopDetailsResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.settingsEdit)) {
             return #err(#Unauthorized("Insufficient role to update store details"));
         };

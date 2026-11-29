@@ -211,7 +211,7 @@ module {
         deleted : Map.Map<ShopInterface.ProductId, ()>;
     };
 
-    public type SyncShopProductsResult = {
+    public type ProductSyncSummary = {
         /// Products the shop has, as far as this sync read.
         products : Nat;
         /// Products product_index removed because the shop no longer has them.
@@ -1037,7 +1037,7 @@ module {
         api : API,
         shopId : Principal,
         hooks : SyncShopProductsHooks,
-    ) : async Result<SyncShopProductsResult, SyncShopProductsError> {
+    ) : async Result<ProductSyncSummary, SyncShopProductsError> {
         if (not isRegisteredShop(api, shopId)) {
             return #err(#NotRegistered);
         };

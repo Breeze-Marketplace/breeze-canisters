@@ -90,6 +90,21 @@ mixin (
         Nat.toText(amount) # " " # currency.symbol;
     };
 
+    type OrderLineInput = {
+        productId : ProductId;
+        variantId : VariantId;
+        title : Text;
+        quantity : Nat32;
+    };
+
+    type CreateOrderInput = {
+        items : [OrderLineInput];
+        paymentCurrency : Currency;
+        shippingAddress : ?ShippingAddress;
+    };
+
+    type CreateOrderResult = Result<Order, { #InternalError : Text }>;
+
     /// Builds an order for `caller` from line items and `paymentCurrency`, resolving unit prices (USD→ICP via XRC,
     /// USD→USDC one to one, when the catalog has no price in that currency). USDC orders are paid in ckUSDC and
     /// stored with its 6 decimals. Registers a per-order ledger subaccount when the order is stored. Rejects the
@@ -97,17 +112,8 @@ mixin (
     /// product (any country, as an ISO 3166-1 alpha-2 code); a digital or service order stores no address (BRE-23).
     /// Rejects a buyer who already holds `OrderAccess.MAX_UNPAID_ORDERS_PER_BUYER` orders awaiting payment (BRE-111).
     public shared ({ caller }) func createOrder(
-        input : {
-            items : [{
-                productId : ProductId;
-                variantId : VariantId;
-                title : Text;
-                quantity : Nat32;
-            }];
-            paymentCurrency : Currency;
-            shippingAddress : ?ShippingAddress;
-        }
-    ) : async Result<Order, { #InternalError : Text }> {
+        input : CreateOrderInput
+    ) : async CreateOrderResult {
         if (not OrderAccess.canPlaceOrder(caller)) {
             return #err(#InternalError("Sign in to place an order"));
         };
@@ -356,58 +362,25 @@ mixin (
         "Order " # Nat32.toText(orderId);
     };
 
-    /// ICRC-1 account for paying order `orderId` on the ledger of `token`; errors if the order is
-    /// missing, or isn't paid in `token` (any supported token when `token` is null).
-    private func getOrderPaymentAccountInternal(orderId : OrderId, token : ?Text) : Result<{ account : Ledger.Account; token : Text }, { #NotFoundError : Text }> {
-        let order = switch (Map.get(orders, Map.n32hash, orderId)) {
-            case (?o) o;
-            case null {
-                return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " not found"));
-            };
-        };
+    /// An order's ICRC-1 payment account and the ledger token it's paid in ("ICP" or "ckUSDC").
+    type OrderPaymentAccount = { account : Ledger.Account; token : Text };
 
-        let ?orderToken = PaymentCurrency.token(order.totals.total.currency) else {
-            return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " is not paid on a supported ledger"));
-        };
-        switch (token) {
-            case (?expected) {
-                if (orderToken != expected) {
-                    return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " does not use " # expected # " as payment currency"));
-                };
-            };
-            case null {};
-        };
-
-        #ok({ account = getOrderPaymentSubaccount(orderId); token = orderToken });
-    };
-
-    /// Hex-encoded ledger account identifier for paying order `orderId` in ICP; errors if the order is missing or not ICP.
-    /// Only the ICP ledger takes these legacy account IDs; use `getOrderPaymentAccount` for ckUSDC.
-    public query func getOrderPaymentAddressICP(orderId : OrderId) : async Result<Text, { #NotFoundError : Text }> {
-        let addr = switch (getOrderPaymentAccountInternal(orderId, ?"ICP")) {
-            case (#ok(a)) a.account;
-            case (#err(e)) { return #err(e) };
-        };
-        let invoicePaymentAddress = Principal.toLedgerAccount(addr.owner, addr.subaccount);
-
-        return #ok(Hex.encode(Blob.toArray(invoicePaymentAddress)));
-    };
-
-    /// ICRC-1 account (`owner` + `subaccount`) for paying order `orderId` in ICP, for use with `icrc1_transfer`;
-    /// errors if the order is missing or not ICP. Same destination as `getOrderPaymentAddressICP`.
-    public query func getOrderPaymentAccountICP(orderId : OrderId) : async Result<Ledger.Account, { #NotFoundError : Text }> {
-        switch (getOrderPaymentAccountInternal(orderId, ?"ICP")) {
-            case (#ok(a)) #ok(a.account);
-            case (#err(e)) #err(e);
-        };
-    };
+    type GetOrderPaymentAccountResult = Result<OrderPaymentAccount, { #NotFoundError : Text }>;
 
     /// ICRC-1 account (`owner` + `subaccount`) for paying order `orderId`, and the ledger token it is
     /// paid in ("ICP" or "ckUSDC"), for use with that ledger's `icrc1_transfer` (BRE-20). Errors if the
     /// order is missing or its currency has no ledger. The account is the same on both ledgers.
-    public query func getOrderPaymentAccount(orderId : OrderId) : async Result<{ account : Ledger.Account; token : Text }, { #NotFoundError : Text }> {
-        getOrderPaymentAccountInternal(orderId, null);
+    public query func getOrderPaymentAccount(orderId : OrderId) : async GetOrderPaymentAccountResult {
+        let ?order = Map.get(orders, Map.n32hash, orderId) else {
+            return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " not found"));
+        };
+        let ?token = PaymentCurrency.token(order.totals.total.currency) else {
+            return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " is not paid on a supported ledger"));
+        };
+        #ok({ account = getOrderPaymentSubaccount(orderId); token });
     };
+
+    type CheckPaymentResult = Result<(), { #NotFoundError : Text; #Unauthorized : Text; #PaymentFailed : Text }>;
 
     /// Reads the order's payment ledger (ICP or ckUSDC) once for its invoice account; if the balance
     /// covers the total, marks the order paid (BRE-20). Only the order's buyer, an Owner or an Admin may
@@ -417,13 +390,7 @@ mixin (
     /// on its own timer, so this only makes that happen sooner.
     /// A full payment is honored until the order is cancelled, even after `expiresAt`. An unpaid order past
     /// `expiresAt` is expired on the spot. Paid orders return `#ok` again; cancelled orders are rejected.
-    public shared ({ caller }) func checkPayment(orderId : OrderId) : async Result<(), { #NotFoundError : Text; #Unauthorized : Text; #PaymentFailed : Text }> {
-        await* checkOrderPayment<system>(caller, orderId);
-    };
-
-    /// Same as `checkPayment`, kept for callers built before ckUSDC orders: it checks an order paid in
-    /// either token.
-    public shared ({ caller }) func checkPaymentICP(orderId : OrderId) : async Result<(), { #NotFoundError : Text; #Unauthorized : Text; #PaymentFailed : Text }> {
+    public shared ({ caller }) func checkPayment(orderId : OrderId) : async CheckPaymentResult {
         await* checkOrderPayment<system>(caller, orderId);
     };
 
@@ -588,10 +555,12 @@ mixin (
         updatedOrder;
     };
 
+    type MarkOrderFulfilledResult = Result<Order, { #NotFoundError : Text; #InvalidStatus : Text; #Unauthorized : Text }>;
+
     /// Marks order `orderId` fulfilled: every line not yet delivered is recorded as sent by `method`
     /// (`#inPerson` when null), then the order becomes `#fulfilled`. Allowed from `#paid`, or from
     /// `#partiallyFulfilled` (some digital lines already downloaded). Needs `Orders.Fulfill`.
-    public shared ({ caller }) func markOrderFulfilled(orderId : OrderId, method : ?OrderEvents.DeliveryMethod) : async Result<Order, { #NotFoundError : Text; #InvalidStatus : Text; #Unauthorized : Text }> {
+    public shared ({ caller }) func markOrderFulfilled(orderId : OrderId, method : ?OrderEvents.DeliveryMethod) : async MarkOrderFulfilledResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.ordersFulfill)) {
             return #err(#Unauthorized("Insufficient role to mark order as fulfilled"));
         };
@@ -687,9 +656,11 @@ mixin (
         };
     };
 
+    type CancelOrderResult = Result<Order, { #NotFoundError : Text; #InputError : Text; #Unauthorized : Text }>;
+
     /// Cancels `orderId` when still unpaid (`#created` or `#awaitingPayment`); rejects terminal or paid states.
     /// Only the order's buyer, or someone with `Orders.Cancel`, may cancel it.
-    public shared ({ caller }) func cancelOrder(orderId : OrderId) : async Result<Order, { #NotFoundError : Text; #InputError : Text; #Unauthorized : Text }> {
+    public shared ({ caller }) func cancelOrder(orderId : OrderId) : async CancelOrderResult {
         let order = switch (Map.get(orders, Map.n32hash, orderId)) {
             case (?o) o;
             case null {
@@ -1135,13 +1106,15 @@ mixin (
         Wallet.untrackAccount(wallet, ?Subaccount.fromNat32(orderId));
     };
 
+    type ReclaimOrderPaymentResult = Result<[OrderRefund], { #NotFoundError : Text; #Unauthorized : Text; #InvalidStatus : Text; #TransferError : Text; #NothingToReclaim : Text }>;
+
     /// Returns funds sent to a cancelled order's payment account (a late or partial payment), minus the
     /// ledger fee, on every supported ledger. The buyer may name the destination account (default: the
     /// buyer's own account). An Owner or Admin may trigger it, but the funds always go to the buyer.
     public shared ({ caller }) func reclaimOrderPayment(
         orderId : OrderId,
         to : ?RefundDestination,
-    ) : async Result<[OrderRefund], { #NotFoundError : Text; #Unauthorized : Text; #InvalidStatus : Text; #TransferError : Text; #NothingToReclaim : Text }> {
+    ) : async ReclaimOrderPaymentResult {
         let ?order = Map.get(orders, Map.n32hash, orderId) else {
             return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " not found"));
         };
@@ -1197,6 +1170,8 @@ mixin (
         };
     };
 
+    type CreateStripeCheckoutResult = Result<{ url : Text }, { #NotFoundError : Text; #Unauthorized : Text; #InvalidStatus : Text; #InputError : Text; #Busy : Text; #PaymentFailed : Text }>;
+
     /// The buyer of card order `orderId` gets a Stripe Checkout page to pay it on. The first call
     /// creates the session (expiring in about 31 minutes, when the order expires too) and records it
     /// on the order; later calls return the same page. `successUrl` and `cancelUrl` are where Stripe
@@ -1207,7 +1182,7 @@ mixin (
         orderId : OrderId,
         successUrl : Text,
         cancelUrl : Text,
-    ) : async Result<{ url : Text }, { #NotFoundError : Text; #Unauthorized : Text; #InvalidStatus : Text; #InputError : Text; #Busy : Text; #PaymentFailed : Text }> {
+    ) : async CreateStripeCheckoutResult {
         let ?order = Map.get(orders, Map.n32hash, orderId) else {
             return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " not found"));
         };
@@ -1483,9 +1458,11 @@ mixin (
 
     func orderId(o : Order) : OrderId = o.id;
 
+    type OrderPage = Pagination.Page<Order, OrderId>;
+
     /// Owner or Admin: every stored order, newest first, a page at a time (see `lib/Pagination`:
     /// pass `next` back as `after`). Other callers get an empty page.
-    public query ({ caller }) func listOrders(after : ?OrderId, limit : ?Nat) : async Pagination.Page<Order, OrderId> {
+    public query ({ caller }) func listOrders(after : ?OrderId, limit : ?Nat) : async OrderPage {
         if (not OrderAccess.canViewAllOrders(authService, caller)) {
             return { items = []; next = null };
         };
@@ -1503,7 +1480,7 @@ mixin (
     };
 
     /// Orders placed by `caller`, newest first, a page at a time. Empty for the anonymous principal.
-    public query ({ caller }) func listMyOrders(after : ?OrderId, limit : ?Nat) : async Pagination.Page<Order, OrderId> {
+    public query ({ caller }) func listMyOrders(after : ?OrderId, limit : ?Nat) : async OrderPage {
         let list = List.empty<Order>();
 
         Map.forEach<OrderId, Order>(
@@ -1518,10 +1495,12 @@ mixin (
         Pagination.page(List.toArray(list), orderId, Pagination.descending(Nat32.compare), after, limit);
     };
 
+    type GetMyOrderResult = Result<Order, { #NotFoundError : Text; #Unauthorized : Text }>;
+
     /// Order `orderId` for its buyer, `Orders.View`, controllers (core, for the shops it hosts) or
     /// Marketplace. Core reads the orders it missed `OrderUpdated` notifications for, after finding
     /// them in `listOrderEvents` (BRE-203), so the same callers may read both.
-    public query ({ caller }) func getMyOrder(orderId : OrderId) : async Result<Order, { #NotFoundError : Text; #Unauthorized : Text }> {
+    public query ({ caller }) func getMyOrder(orderId : OrderId) : async GetMyOrderResult {
         let order = switch (Map.get(orders, Map.n32hash, orderId)) {
             case (?o) o;
             case null {
@@ -1537,9 +1516,11 @@ mixin (
         return #ok(order);
     };
 
+    type GetOrderHistoryResult = Result<[OrderEvents.OrderEvent], { #NotFoundError : Text; #Unauthorized : Text }>;
+
     /// Order `orderId`'s history, oldest first (BRE-133), for its buyer or an Owner or Admin. Events
     /// name who acted only by role (`#buyer`, `#merchant`, `#automatic`), never by principal.
-    public query ({ caller }) func getOrderHistory(orderId : OrderId) : async Result<[OrderEvents.OrderEvent], { #NotFoundError : Text; #Unauthorized : Text }> {
+    public query ({ caller }) func getOrderHistory(orderId : OrderId) : async GetOrderHistoryResult {
         let ?order = Map.get(orders, Map.n32hash, orderId) else {
             return #err(#NotFoundError("Order with ID " # Nat32.toText(orderId) # " not found"));
         };
@@ -1549,11 +1530,13 @@ mixin (
         #ok(OrderEvents.history(orderEvents, orderId));
     };
 
+    type OrderEventPage = Pagination.Page<OrderEvents.OrderEvent, Nat>;
+
     /// Every order's history across the shop, oldest first, after sequence number `after` (see
     /// `lib/Pagination`). A subscriber that missed `OrderUpdated` notifications pages from the last
     /// `seq` it applied. Controllers (core, for the shops it hosts), Marketplace and `Orders.View`
     /// only: events reveal what was ordered when. Other callers get an empty page.
-    public query ({ caller }) func listOrderEvents(after : ?Nat, limit : ?Nat) : async Pagination.Page<OrderEvents.OrderEvent, Nat> {
+    public query ({ caller }) func listOrderEvents(after : ?Nat, limit : ?Nat) : async OrderEventPage {
         if (not (Principal.isController(caller) or AuthService.isMarketplace(authService, caller) or OrderAccess.canViewAllOrders(authService, caller))) {
             return { items = []; next = null };
         };

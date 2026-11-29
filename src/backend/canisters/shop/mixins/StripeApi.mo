@@ -23,11 +23,13 @@ mixin (
     /// True while `setStripeKey` is checking a key with Stripe.
     transient var stripeKeyCheckRunning = false;
 
+    type SetStripeKeyResult = Result<StripeKeyStatus, { #Unauthorized : Text; #InvalidKey : Text; #Busy : Text }>;
+
     /// Owner only. Checks `key` is a restricted key (`rk_…`) that can read Checkout Sessions, by
     /// listing one session, then stores it, replacing any earlier key. Secret keys are refused:
     /// shop state is readable by node operators, so the key is restricted to limit what a leak
     /// could do. Give the restricted key write access to Checkout Sessions and nothing else.
-    public shared ({ caller }) func setStripeKey(key : Text) : async Result<StripeKeyStatus, { #Unauthorized : Text; #InvalidKey : Text; #Busy : Text }> {
+    public shared ({ caller }) func setStripeKey(key : Text) : async SetStripeKeyResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop Owner can set the Stripe key"));
         };
@@ -53,9 +55,11 @@ mixin (
         #ok({ mode; keyHint = Checkout.keyHint(trimmed) });
     };
 
+    type RemoveStripeKeyResult = Result<(), { #Unauthorized : Text }>;
+
     /// Owner only. Forgets the Stripe key and turns card payments off. Orders already sent to
     /// Stripe Checkout can't be confirmed afterwards, and expire unpaid.
-    public shared ({ caller }) func removeStripeKey() : async Result<(), { #Unauthorized : Text }> {
+    public shared ({ caller }) func removeStripeKey() : async RemoveStripeKeyResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop Owner can remove the Stripe key"));
         };

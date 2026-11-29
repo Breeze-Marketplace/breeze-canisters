@@ -677,6 +677,41 @@ suite(
                     },
                 );
 
+                // A shop that reports `events` as core's subscriptions, with counters for the
+                // resubscribe and the details and product syncs a missing event should trigger.
+                func makeCheckHooks(events : [ShopInterface.EventKind], subscribe : OrderAPI.SubscribeToShopEvents) : {
+                    hooks : OrderAPI.SubscriptionCheckHooks;
+                    syncs : () -> Nat;
+                    detailSyncs : () -> Nat;
+                } {
+                    var syncs = 0;
+                    var detailSyncs = 0;
+                    {
+                        hooks = {
+                            orderLog = emptyOrderLog;
+                            getSubscriptions = func(_ : Principal) : async [ShopInterface.EventKind] {
+                                events;
+                            };
+                            subscribe;
+                            syncProducts = func(_ : Principal) : async Result.Result<(), Text> {
+                                syncs += 1;
+                                #ok;
+                            };
+                            syncDetails = func(_ : Principal) : async Result.Result<(), Text> {
+                                detailSyncs += 1;
+                                #ok;
+                            };
+                        };
+                        syncs = func() : Nat { syncs };
+                        detailSyncs = func() : Nat { detailSyncs };
+                    };
+                };
+
+                let cleanResync : OrderAPI.ShopResync = {
+                    detailsSync = #ok;
+                    productSync = #ok;
+                };
+
                 await test(
                     "resubscribeShops backfills an unsubscribed shop and clears its record",
                     func() : async () {
@@ -689,11 +724,15 @@ suite(
                         shops.placeOrder(shopId, 1);
                         expect.nat(buyerOrderIds(api).size()).equal(0);
 
-                        let results = await OrderAPI.resubscribeShops(api, [shopId], shops.subscribe, emptyOrderLog);
+                        let check = makeCheckHooks(OrderAPI.SHOP_EVENTS, shops.subscribe);
+                        let results = await OrderAPI.resubscribeShops(api, [shopId], check.hooks);
 
                         expect.nat(results.size()).equal(1);
                         expect.principal(results[0].shopId).equal(shopId);
                         expect.bool(results[0].result == #ok).isTrue();
+                        expect.bool(results[0].resync == ?cleanResync).isTrue();
+                        expect.nat(check.syncs()).equal(1);
+                        expect.nat(check.detailSyncs()).equal(1);
                         expect.array<Principal>(OrderAPI.listUnsubscribedShops(api), Principal.toText, Principal.equal).equal([]);
 
                         shops.placeOrder(shopId, 2);
@@ -708,10 +747,12 @@ suite(
                         let api = OrderAPI.API(makeDependencies(registered));
                         let shops = makeShops(api);
 
-                        let results = await OrderAPI.resubscribeShops(api, [otherShopId, shopId], shops.subscribe, emptyOrderLog);
+                        let check = makeCheckHooks(OrderAPI.SHOP_EVENTS, shops.subscribe);
+                        let results = await OrderAPI.resubscribeShops(api, [otherShopId, shopId], check.hooks);
 
                         expect.nat(results.size()).equal(2);
                         expect.bool(results[0].result == #err("Shop is not registered")).isTrue();
+                        expect.bool(results[0].resync == null).isTrue();
                         expect.bool(results[1].result == #ok).isTrue();
                         expect.bool(results[0].orders == #notRegistered).isTrue();
                         expect.bool(results[1].orders == #caughtUp({ events = 0; fetched = 0; pending = 0; complete = true; restarted = false })).isTrue();
@@ -719,28 +760,43 @@ suite(
                     },
                 );
 
-                // A shop that reports `events` as core's subscriptions, with counters for the
-                // resubscribe and product sync that a missing event should trigger.
-                func makeCheckHooks(events : [ShopInterface.EventKind], subscribe : OrderAPI.SubscribeToShopEvents) : {
-                    hooks : OrderAPI.SubscriptionCheckHooks;
-                    syncs : () -> Nat;
-                } {
-                    var syncs = 0;
-                    {
-                        hooks = {
+                await test(
+                    "resubscribeShops keeps a shop listed until its details and products resync (BRE-233)",
+                    func() : async () {
+                        let api = OrderAPI.API(makeDependencies(Set.fromIter<Principal>([shopId].values(), Set.phash)));
+                        let shops = makeShops(api);
+                        var detailsFail = true;
+                        var productsFail = false;
+                        let hooks : OrderAPI.SubscriptionCheckHooks = {
                             orderLog = emptyOrderLog;
                             getSubscriptions = func(_ : Principal) : async [ShopInterface.EventKind] {
-                                events;
+                                OrderAPI.SHOP_EVENTS;
                             };
-                            subscribe;
+                            subscribe = shops.subscribe;
                             syncProducts = func(_ : Principal) : async Result.Result<(), Text> {
-                                syncs += 1;
-                                #ok;
+                                if (productsFail) #err("product_index unavailable") else #ok;
+                            };
+                            syncDetails = func(_ : Principal) : async Result.Result<(), Text> {
+                                if (detailsFail) #err("shop unreachable") else #ok;
                             };
                         };
-                        syncs = func() : Nat { syncs };
-                    };
-                };
+
+                        let failedDetails = await OrderAPI.resubscribeShops(api, [shopId], hooks);
+                        expect.bool(failedDetails[0].result == #ok).isTrue();
+                        expect.bool(failedDetails[0].resync == ?{ detailsSync = #err("shop unreachable"); productSync = #ok }).isTrue();
+                        expect.array<Principal>(OrderAPI.listUnsubscribedShops(api), Principal.toText, Principal.equal).equal([shopId]);
+
+                        detailsFail := false;
+                        productsFail := true;
+                        ignore await OrderAPI.resubscribeShops(api, [shopId], hooks);
+                        expect.array<Principal>(OrderAPI.listUnsubscribedShops(api), Principal.toText, Principal.equal).equal([shopId]);
+
+                        // Subscribed, but still listed: the next check resyncs it.
+                        productsFail := false;
+                        expect.bool((await OrderAPI.checkShopSubscription(api, shopId, hooks)) == #resynced(cleanResync)).isTrue();
+                        expect.array<Principal>(OrderAPI.listUnsubscribedShops(api), Principal.toText, Principal.equal).equal([]);
+                    },
+                );
 
                 await test(
                     "checkShopSubscription leaves a fully subscribed shop alone",
@@ -754,6 +810,7 @@ suite(
                         expect.bool(result == #subscribed).isTrue();
                         expect.nat(shops.subscribeCalls()).equal(0);
                         expect.nat(check.syncs()).equal(0);
+                        expect.nat(check.detailSyncs()).equal(0);
                     },
                 );
 
@@ -768,14 +825,15 @@ suite(
                         let result = await OrderAPI.checkShopSubscription(api, shopId, check.hooks);
 
                         switch (result) {
-                            case (#resubscribed({ missing; productSync })) {
+                            case (#resubscribed({ missing; productSync; detailsSync })) {
                                 expect.bool(missing == [#ProductUpdated, #OrderUpdated]).isTrue();
-                                expect.bool(productSync == #ok).isTrue();
+                                expect.bool(productSync == #ok and detailsSync == #ok).isTrue();
                             };
                             case _ Runtime.trap("expected #resubscribed");
                         };
                         expect.nat(shops.subscribeCalls()).equal(1);
                         expect.nat(check.syncs()).equal(1);
+                        expect.nat(check.detailSyncs()).equal(1);
 
                         shops.placeOrder(shopId, 4);
                         expect.array<Nat32>(buyerOrderIds(api), Nat32.toText, Nat32.equal).equal([4]);
@@ -797,7 +855,7 @@ suite(
 
                         // Its owner subscribed core again some other way.
                         let back = makeCheckHooks(OrderAPI.SHOP_EVENTS, failingSubscribe);
-                        expect.bool((await OrderAPI.checkShopSubscription(api, shopId, back.hooks)) == #resynced({ productSync = #ok })).isTrue();
+                        expect.bool((await OrderAPI.checkShopSubscription(api, shopId, back.hooks)) == #resynced(cleanResync)).isTrue();
                         expect.nat(back.syncs()).equal(1);
                         expect.array<Principal>(OrderAPI.listUnsubscribedShops(api), Principal.toText, Principal.equal).equal([]);
                     },
@@ -821,6 +879,9 @@ suite(
                                 syncs += 1;
                                 if (syncFails) #err("product_index unavailable") else #ok;
                             };
+                            syncDetails = func(_ : Principal) : async Result.Result<(), Text> {
+                                #ok;
+                            };
                         };
 
                         switch (await OrderAPI.checkShopSubscription(api, shopId, hooks)) {
@@ -831,11 +892,11 @@ suite(
 
                         // Subscribed now, but the products are still stale: the next check resyncs.
                         events := OrderAPI.SHOP_EVENTS;
-                        expect.bool((await OrderAPI.checkShopSubscription(api, shopId, hooks)) == #resynced({ productSync = #err("product_index unavailable") })).isTrue();
+                        expect.bool((await OrderAPI.checkShopSubscription(api, shopId, hooks)) == #resynced({ detailsSync = #ok; productSync = #err("product_index unavailable") })).isTrue();
                         expect.array<Principal>(OrderAPI.listUnsubscribedShops(api), Principal.toText, Principal.equal).equal([shopId]);
 
                         syncFails := false;
-                        expect.bool((await OrderAPI.checkShopSubscription(api, shopId, hooks)) == #resynced({ productSync = #ok })).isTrue();
+                        expect.bool((await OrderAPI.checkShopSubscription(api, shopId, hooks)) == #resynced(cleanResync)).isTrue();
                         expect.array<Principal>(OrderAPI.listUnsubscribedShops(api), Principal.toText, Principal.equal).equal([]);
 
                         expect.bool((await OrderAPI.checkShopSubscription(api, shopId, hooks)) == #subscribed).isTrue();
@@ -856,6 +917,9 @@ suite(
                             };
                             subscribe = shops.subscribe;
                             syncProducts = func(_ : Principal) : async Result.Result<(), Text> {
+                                Runtime.trap("must not sync");
+                            };
+                            syncDetails = func(_ : Principal) : async Result.Result<(), Text> {
                                 Runtime.trap("must not sync");
                             };
                         };
@@ -884,6 +948,9 @@ suite(
                             syncProducts = func(_ : Principal) : async Result.Result<(), Text> {
                                 Runtime.trap("must not sync");
                             };
+                            syncDetails = func(_ : Principal) : async Result.Result<(), Text> {
+                                Runtime.trap("must not sync");
+                            };
                         };
 
                         let begun = OrderAPI.beginSubscriptionCheck(api, #requested, 2, 7);
@@ -908,7 +975,7 @@ suite(
                 );
 
                 await test(
-                    "tallySubscriptionCheck counts a failed product resync apart from a clean one",
+                    "tallySubscriptionCheck counts a failed details or product resync apart from a clean one",
                     func() : async () {
                         let tallied = [
                             {
@@ -927,12 +994,16 @@ suite(
                                 check = #resubscribed({
                                     missing = [#OrderUpdated];
                                     productSync = #ok;
+                                    detailsSync = #ok;
                                 });
                                 orders = #inProgress;
                             },
                             {
                                 shopId;
-                                check = #resynced({ productSync = #err("down") });
+                                check = #resynced({
+                                    detailsSync = #err("down");
+                                    productSync = #ok;
+                                });
                                 orders = #unknown("down");
                             },
                             {

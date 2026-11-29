@@ -12,8 +12,10 @@ import Marketplaces "../lib/marketplaces";
 /// `Team` mixin. Recognized marketplaces are in `lib/marketplaces`.
 mixin (authService : AuthService.AuthService, recognizedMarketplaces : Marketplaces.Store, logger : Logger.BoundLogger) {
 
+    type SetOwnerResult = Result<(), { #Unauthorized : Text }>;
+
     /// Hands shop ownership to `principal`; the caller stops being Owner. Only the Owner may call.
-    public shared ({ caller }) func setOwner(principal : Principal) : async Result<(), { #Unauthorized : Text }> {
+    public shared ({ caller }) func setOwner(principal : Principal) : async SetOwnerResult {
         let result = AuthService.setOwner(authService, caller, principal);
         if (result == #ok) {
             logger.info("Set shop owner to " # Principal.toText(principal) # " (by " # Principal.toText(caller) # ")");
@@ -21,8 +23,10 @@ mixin (authService : AuthService.AuthService, recognizedMarketplaces : Marketpla
         result;
     };
 
+    type GrantMarketplaceAccessResult = Result<(), { #Unauthorized : Text }>;
+
     /// Lets `principal` (core) subscribe to the shop's events and see a private location. Owner only.
-    public shared ({ caller }) func grantMarketplaceAccess(principal : Principal) : async Result<(), { #Unauthorized : Text }> {
+    public shared ({ caller }) func grantMarketplaceAccess(principal : Principal) : async GrantMarketplaceAccessResult {
         let result = AuthService.grantMarketplace(authService, caller, principal);
         if (result == #ok) {
             logger.info("Granted Marketplace access to " # Principal.toText(principal) # " (by " # Principal.toText(caller) # ")");
@@ -30,10 +34,12 @@ mixin (authService : AuthService.AuthService, recognizedMarketplaces : Marketpla
         result;
     };
 
+    type RecognizeMarketplaceResult = Result<Marketplaces.RecognizedMarketplace, Marketplaces.RecognizeError>;
+
     /// Recognizes the marketplace whose core (backend) canister is `backendCanisterId`: asks it for
     /// its frontend canister and name, records them, and grants it Marketplace access. Owner only.
     /// Recognizing it again refreshes the details.
-    public shared ({ caller }) func recognizeMarketplace(backendCanisterId : Principal) : async Result<Marketplaces.RecognizedMarketplace, Marketplaces.RecognizeError> {
+    public shared ({ caller }) func recognizeMarketplace(backendCanisterId : Principal) : async RecognizeMarketplaceResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop's Owner can recognize a marketplace"));
         };
@@ -67,8 +73,10 @@ mixin (authService : AuthService.AuthService, recognizedMarketplaces : Marketpla
         Marketplaces.list(recognizedMarketplaces);
     };
 
+    type RevokeMarketplaceAccessResult = Result<(), { #Unauthorized : Text }>;
+
     /// Takes Marketplace access from `principal`, and forgets it as a recognized marketplace. Owner only.
-    public shared ({ caller }) func revokeMarketplaceAccess(principal : Principal) : async Result<(), { #Unauthorized : Text }> {
+    public shared ({ caller }) func revokeMarketplaceAccess(principal : Principal) : async RevokeMarketplaceAccessResult {
         let result = AuthService.revokeMarketplace(authService, caller, principal);
         if (result == #ok) {
             Marketplaces.forget(recognizedMarketplaces, principal);

@@ -30,7 +30,7 @@ mixin (
     recordAlert : <system>(AlertsAPI.AlertKind) -> (),
 ) {
     /// The price and the quote fee in `currency`'s ledger units, both at the same exchange rate.
-    func shopCreationPriceIn(currency : ShopCreationAPI.Currency, maxRateAge : Time.Time) : async* Result<{ price : Nat; quoteFee : Nat }, Text> {
+    func shopCreationPriceIn(currency : ShopCreationAPI.QuoteCurrency, maxRateAge : Time.Time) : async* Result<{ price : Nat; quoteFee : Nat }, Text> {
         let usdCents = shopCreationState.priceUsdCents;
         let quoteFeeUsdCents = ShopCreationAPI.quoteFeeUsdCents(shopCreationState);
         switch (currency) {
@@ -61,11 +61,13 @@ mixin (
         };
     };
 
+    type GetShopCreationPriceResult = Result<Types.ShopCreationPrice, Text>;
+
     /// The current price of a hosted shop, in USD and in each accepted currency. Open to any caller
     /// with no limit of its own: the ICP price reads the fixed USD/ICP pair through the exchange-rate
     /// cache (BRE-63), so core makes at most one XRC call per 30 min, or one a minute while XRC
     /// fails, however often this is called (BRE-120).
-    public shared func getShopCreationPrice() : async Result<Types.ShopCreationPrice, Text> {
+    public shared func getShopCreationPrice() : async GetShopCreationPriceResult {
         let icpE8s = switch (await* shopCreationPriceIn(#ICP, ExchangeRates.CACHE_TTL)) {
             case (#ok({ price })) { price };
             case (#err(msg)) { return #err(msg) };
@@ -78,8 +80,10 @@ mixin (
         });
     };
 
+    type SetShopCreationPriceResult = Result<(), { #Unauthorized }>;
+
     /// Sets the hosted shop price in US cents. 0 makes shop creation free. Controllers only.
-    public shared ({ caller }) func setShopCreationPrice(usdCents : Nat) : async Result<(), { #Unauthorized }> {
+    public shared ({ caller }) func setShopCreationPrice(usdCents : Nat) : async SetShopCreationPriceResult {
         if (not Principal.isController(caller)) {
             return #err(#Unauthorized);
         };
@@ -88,10 +92,12 @@ mixin (
         #ok;
     };
 
+    type SetShopCreationQuoteFeeResult = Result<(), { #Unauthorized }>;
+
     /// Sets the quote fee in US cents: the part of the price a refund keeps, so that paying for a
     /// shop name and then taking the money back costs something (BRE-15). It is part of the price,
     /// not added to it, and is capped at the price. Applies to quotes made from now on. Controllers only.
-    public shared ({ caller }) func setShopCreationQuoteFee(usdCents : Nat) : async Result<(), { #Unauthorized }> {
+    public shared ({ caller }) func setShopCreationQuoteFee(usdCents : Nat) : async SetShopCreationQuoteFeeResult {
         if (not Principal.isController(caller)) {
             return #err(#Unauthorized);
         };
@@ -106,8 +112,10 @@ mixin (
         Slug.unique(Slug.fromName(name), func s = not ShopCreationAPI.slugUnavailable(shopCreationApi, s, caller));
     };
 
+    type CheckShopSlugResult = Result<(), Types.CheckShopSlugError>;
+
     /// Whether `slug` is valid and free for a new shop of the caller's.
-    public query ({ caller }) func checkShopSlug(slug : Text) : async Result<(), Types.CheckShopSlugError> {
+    public query ({ caller }) func checkShopSlug(slug : Text) : async CheckShopSlugResult {
         switch (Slug.validate(slug)) {
             case (#err(msg)) { return #err(#InvalidSlug(msg)) };
             case (#ok) {};
@@ -118,11 +126,13 @@ mixin (
         #ok;
     };
 
+    type CreateShopQuoteResult = Result<ShopCreationAPI.QuoteView, Types.CreateShopQuoteError>;
+
     /// Quotes a hosted shop: locks the price in `currency` for 30 minutes for a shop name and URL slug
     /// (`req.slug`, or one made from the name) nobody else holds, and returns the account to pay. Pay
     /// the quoted amount there, then call `createShop` with the quote ID. The quote doesn't hold the
     /// name or slug until `createShop`: whoever claims a paid quote first gets them (BRE-15).
-    public shared ({ caller }) func createShopQuote(req : Types.CreateShopQuoteRequest) : async Result<ShopCreationAPI.QuoteView, Types.CreateShopQuoteError> {
+    public shared ({ caller }) func createShopQuote(req : Types.CreateShopQuoteRequest) : async CreateShopQuoteResult {
         if (caller.isAnonymous()) {
             return #err(#Unauthenticated);
         };
@@ -177,17 +187,21 @@ mixin (
         ShopCreationAPI.getQuote(shopCreationApi, caller, quoteId);
     };
 
+    type QuotePage = Pagination.Page<ShopCreationAPI.QuoteView, ShopCreationAPI.QuoteId>;
+
     /// The caller's shop creation quotes, newest first, a page at a time.
-    public query ({ caller }) func listShopCreationQuotes(after : ?ShopCreationAPI.QuoteId, limit : ?Nat) : async Pagination.Page<ShopCreationAPI.QuoteView, ShopCreationAPI.QuoteId> {
+    public query ({ caller }) func listShopCreationQuotes(after : ?ShopCreationAPI.QuoteId, limit : ?Nat) : async QuotePage {
         Pagination.page(ShopCreationAPI.listQuotes(shopCreationApi, caller), func(q : ShopCreationAPI.QuoteView) : ShopCreationAPI.QuoteId = q.id, Pagination.descending(Nat.compare), after, limit);
     };
+
+    type RefundShopCreationQuoteResult = Result<Nat, ShopCreationAPI.RefundError>;
 
     /// Refunds an unclaimed quote's deposit, less the ledger fee and the quote fee, and closes the
     /// quote. The quote fee is refunded too when someone else's shop or claimed quote took the name
     /// or slug, or core failed to create the shop (`#Paid`). Sends it to
     /// `to`, or to the caller's own account (`owner = caller`, no subaccount) when `to` is null:
     /// core never keeps a refund on the caller's behalf (BRE-83).
-    public shared ({ caller }) func refundShopCreationQuote(quoteId : ShopCreationAPI.QuoteId, to : ?ShopCreationAPI.Account) : async Result<Nat, ShopCreationAPI.RefundError> {
+    public shared ({ caller }) func refundShopCreationQuote(quoteId : ShopCreationAPI.QuoteId, to : ?ShopCreationAPI.Account) : async RefundShopCreationQuoteResult {
         let destination = to ?? ({ owner = caller; subaccount = null });
         await ShopCreationAPI.refund(shopCreationApi, caller, quoteId, destination);
     };
@@ -208,19 +222,23 @@ mixin (
         result;
     };
 
+    type ListStuckShopCreationQuotesResult = Result<[ShopCreationAPI.QuoteView], { #Unauthorized }>;
+
     /// Quotes left `#Creating` or `#Refunding` by a claim or refund that no longer runs (BRE-68).
     /// Release each with `releaseStuckShopCreationQuote`. Needs `ShopCreation.Manage`.
-    public query ({ caller }) func listStuckShopCreationQuotes() : async Result<[ShopCreationAPI.QuoteView], { #Unauthorized }> {
+    public query ({ caller }) func listStuckShopCreationQuotes() : async ListStuckShopCreationQuotesResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.shopCreationManage)) {
             return #err(#Unauthorized);
         };
         #ok(ShopCreationAPI.listStuck(shopCreationApi));
     };
 
+    type ReleaseStuckShopCreationQuoteResult = Result<ShopCreationAPI.QuoteStatus, ShopCreationAPI.ReleaseError or { #Unauthorized }>;
+
     /// Unlocks a stuck quote so its owner can claim or refund it again. Returns its new status:
     /// `#Created` if its shop is registered, otherwise `#Paid` if its deposit covers the price, or
     /// `#Pending`. Refuses a quote whose claim or refund is still running. Needs `ShopCreation.Manage`.
-    public shared ({ caller }) func releaseStuckShopCreationQuote(quoteId : ShopCreationAPI.QuoteId) : async Result<ShopCreationAPI.QuoteStatus, ShopCreationAPI.ReleaseError or { #Unauthorized }> {
+    public shared ({ caller }) func releaseStuckShopCreationQuote(quoteId : ShopCreationAPI.QuoteId) : async ReleaseStuckShopCreationQuoteResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.shopCreationManage)) {
             return #err(#Unauthorized);
         };

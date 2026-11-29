@@ -59,8 +59,10 @@ mixin (
         };
     };
 
+    type SetMediaCanisterIdResult = Result<(), { #Unauthorized : Text }>;
+
     /// Sets the media canister (asset) canister principal used for shop uploads and URLs. Owner only.
-    public shared ({ caller }) func setMediaCanisterId(canisterId : Principal) : async Result<(), { #Unauthorized : Text }> {
+    public shared ({ caller }) func setMediaCanisterId(canisterId : Principal) : async SetMediaCanisterIdResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the canister owner can set the media canister ID"));
         };
@@ -109,9 +111,11 @@ mixin (
         };
     };
 
+    type RotateHmacSecretKeyResult = Result<(), { #Unauthorized : Text; #Failed : Text }>;
+
     /// Replaces the HMAC secret that signs delivery tickets with a fresh random one and pushes it to
     /// the media canister. Outstanding tickets stop working. Owner only.
-    public shared ({ caller }) func rotateHmacSecretKey() : async Result<(), { #Unauthorized : Text; #Failed : Text }> {
+    public shared ({ caller }) func rotateHmacSecretKey() : async RotateHmacSecretKeyResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the canister owner can rotate the HMAC secret key"));
         };
@@ -148,13 +152,15 @@ mixin (
         );
     };
 
+    type SetHmacSecretKeyResult = Result<(), { #Unauthorized : Text; #InputError : Text }>;
+
     /// Sets the HMAC secret used to mint delivery tickets, and a version number recorded with it;
     /// propagates the key to the media canister when configured. Owner only. Prefer
     /// `rotateHmacSecretKey`, which draws the key from `raw_rand`.
     public shared ({ caller }) func setHmacSecretKey(
         version : Nat8,
         key : Blob,
-    ) : async Result<(), { #Unauthorized : Text; #InputError : Text }> {
+    ) : async SetHmacSecretKeyResult {
         if (not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the canister owner can set the HMAC secret key"));
         };
@@ -168,12 +174,14 @@ mixin (
         #ok;
     };
 
+    type SetDigitalAssetKeyResult = Result<(), { #InputError : Text; #Unauthorized : Text }>;
+
     /// Stores the private media object key for a digital product variant. Owner or Admin.
     public shared ({ caller }) func setDigitalAssetKey(
         productId : ProductId,
         variantId : VariantId,
         mediaKey : Text,
-    ) : async Result<(), { #InputError : Text; #Unauthorized : Text }> {
+    ) : async SetDigitalAssetKeyResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.digitalAssetsEdit)) {
             return #err(#Unauthorized("Insufficient role to set digital asset key"));
         };
@@ -228,6 +236,8 @@ mixin (
         return media.mediaCanisterId;
     };
 
+    type RequestDigitalDeliveryResult = Result<DigitalDeliveryResponse, DigitalDelivery.EntitlementError>;
+
     /// Mints a short-lived HMAC delivery ticket for a paid digital line item. Caller must be the order buyer.
     /// The first ticket for a line records it as delivered, which can fulfil the order (BRE-133).
     /// The download link is `<vault URL><mediaKey>?token=<token>`, built by the client: the shop
@@ -236,7 +246,7 @@ mixin (
         orderId : OrderId,
         lineIndex : Nat,
         ttlSeconds : ?Nat,
-    ) : async Result<DigitalDeliveryResponse, DigitalDelivery.EntitlementError> {
+    ) : async RequestDigitalDeliveryResult {
         let order = switch (Map.get(orders, Map.n32hash, orderId)) {
             case (?o) o;
             case null {
@@ -327,6 +337,8 @@ mixin (
         );
     };
 
+    type RequestReleaseDeliveryResult = Result<ReleaseDelivery.ReleaseDeliveryResponse, ReleaseDelivery.ReleaseDeliveryError>;
+
     /// Tickets for every file of the release order line `lineIndex` sells, in `format`, in track
     /// order (BRE-185). Only the order's buyer, once it is paid. The files are read from the release
     /// as it is now, so tracks added and files replaced since the sale are included; a track with no
@@ -339,7 +351,7 @@ mixin (
         lineIndex : Nat,
         format : Music.AudioFormat,
         ttlSeconds : ?Nat,
-    ) : async Result<ReleaseDelivery.ReleaseDeliveryResponse, ReleaseDelivery.ReleaseDeliveryError> {
+    ) : async RequestReleaseDeliveryResult {
         if (media.mediaCanisterId == null) {
             return #err(#MediaNotConfigured("Media canister is not configured for this shop"));
         };

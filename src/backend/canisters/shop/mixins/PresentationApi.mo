@@ -20,10 +20,12 @@ mixin (presentation : PresentationSettings, profile : ShopProfile, media : Media
         ShopPresentation.view(presentation, media.mediaCanisterId);
     };
 
+    type SetShopPresentationResult = Result<(), ShopPresentation.SetPresentationError>;
+
     /// Shows the shop as a storefront or an artist page, and sets the artist preset unless it's null.
     /// Needs `Storefront.Edit` and a signed-in caller. Tells subscribers (core) when the presentation
     /// changed, with a `ShopDetailsUpdated` event.
-    public shared ({ caller }) func setShopPresentation(mode : ShopPresentation.Presentation, artistPreset : ?ShopPresentation.ArtistPreset) : async Result<(), ShopPresentation.SetPresentationError> {
+    public shared ({ caller }) func setShopPresentation(mode : ShopPresentation.Presentation, artistPreset : ?ShopPresentation.ArtistPreset) : async SetShopPresentationResult {
         switch (ShopPresentation.setPresentation(presentation, authService, caller, mode, artistPreset)) {
             case (#err(e)) return #err(e);
             case (#ok(changed)) {
@@ -40,10 +42,12 @@ mixin (presentation : PresentationSettings, profile : ShopProfile, media : Media
         };
     };
 
+    type SetArtistProfileResult = Result<(), ShopPresentation.SetArtistProfileError>;
+
     /// Replaces the artist profile, or with null removes it. Needs `Storefront.Edit` and a signed-in
     /// caller. Every length and count is checked before anything is stored (`#Invalid` lists each
     /// problem).
-    public shared ({ caller }) func setArtistProfile(artistProfile : ?ShopPresentation.ArtistProfile) : async Result<(), ShopPresentation.SetArtistProfileError> {
+    public shared ({ caller }) func setArtistProfile(artistProfile : ?ShopPresentation.ArtistProfile) : async SetArtistProfileResult {
         let result = ShopPresentation.setArtistProfile(presentation, authService, caller, artistProfile);
         switch (result, artistProfile) {
             case (#ok, ?p) logger.info("Set the artist profile (" # debug_show (p.links.size()) # " links)");

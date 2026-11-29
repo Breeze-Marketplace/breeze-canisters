@@ -92,19 +92,23 @@ mixin (
         isShopCanister(canisterId) or ShopCanistersAPI.isVault(shopCanistersState, canisterId);
     };
 
+    type ListWasmsResult = Result<[Siblings.WasmInfo], { #Unauthorized }>;
+
     /// The versions of a wasm stored in the canister factory, oldest first (version, SHA-256, size,
     /// note, whether it's yanked; not the bytes), to pick one for `upgradeShop` / `upgradeVault`.
     /// Needs `Upgrades.View`.
-    public shared ({ caller }) func listWasms(name : UpgradesAPI.WasmName) : async Result<[Siblings.WasmInfo], { #Unauthorized }> {
+    public shared ({ caller }) func listWasms(name : UpgradesAPI.WasmName) : async ListWasmsResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesView)) {
             return #err(#Unauthorized);
         };
         #ok(await Siblings.canisterFactory<system>().listWasms(name));
     };
 
+    type GetCurrentWasmVersionsResult = Result<{ shop : ?UpgradesAPI.Version; vault : ?UpgradesAPI.Version }, { #Unauthorized }>;
+
     /// The shop and vault versions new shops get: each is the newest approved rollout, unless it was
     /// yanked (BRE-85). Null: none, so shop creation fails until a version is approved. Needs `Upgrades.View`.
-    public query ({ caller }) func getCurrentWasmVersions() : async Result<{ shop : ?UpgradesAPI.Version; vault : ?UpgradesAPI.Version }, { #Unauthorized }> {
+    public query ({ caller }) func getCurrentWasmVersions() : async GetCurrentWasmVersionsResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesView)) {
             return #err(#Unauthorized);
         };
@@ -114,10 +118,12 @@ mixin (
         });
     };
 
+    type SetInitialWasmVersionResult = Result<(), UpgradesAPI.InitialVersionError>;
+
     /// Makes a wasm version the one new shops or vaults get while none is, with no canary: for a
     /// fresh network (`scripts/setup.sh`) or after every approved version was yanked. Once a
     /// version is current, only `approveRollout` changes it. Needs `Upgrades.Approve`.
-    public shared ({ caller }) func setInitialWasmVersion(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async Result<(), UpgradesAPI.InitialVersionError> {
+    public shared ({ caller }) func setInitialWasmVersion(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async SetInitialWasmVersionResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesApprove)) {
             return #err(#Unauthorized);
         };
@@ -126,10 +132,12 @@ mixin (
         result;
     };
 
+    type YankWasmResult = Result<(), UpgradesAPI.YankError>;
+
     /// Withdraws a wasm version in the canister factory, so nothing can install it (new shops,
     /// upgrades, publishing), and if new shops were getting it, moves them back to the last approved
     /// version that isn't yanked. Canisters already running it keep it: upgrade them off it. Needs `Upgrades.Approve`.
-    public shared ({ caller }) func yankWasm(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async Result<(), UpgradesAPI.YankError> {
+    public shared ({ caller }) func yankWasm(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async YankWasmResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesApprove)) {
             return #err(#Unauthorized);
         };
@@ -138,8 +146,10 @@ mixin (
         result;
     };
 
+    type UnyankWasmResult = Result<(), UpgradesAPI.YankError>;
+
     /// Undoes `yankWasm`. It doesn't make the version current again. Needs `Upgrades.Approve`.
-    public shared ({ caller }) func unyankWasm(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async Result<(), UpgradesAPI.YankError> {
+    public shared ({ caller }) func unyankWasm(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async UnyankWasmResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesApprove)) {
             return #err(#Unauthorized);
         };
@@ -148,10 +158,12 @@ mixin (
         result;
     };
 
+    type UpgradeVaultResult = Result<(), UpgradesAPI.UpgradeError>;
+
     /// Upgrades a vault core recorded for a shop to a wasm version stored in the canister factory.
     /// The first vault upgraded to a version is its canary, and its shop must be canary-eligible
     /// (`setCanaryEligible`); others wait for `approveRollout`. Needs `Upgrades.Run`.
-    public shared ({ caller }) func upgradeVault(canisterId : Principal, version : UpgradesAPI.Version) : async Result<(), UpgradesAPI.UpgradeError> {
+    public shared ({ caller }) func upgradeVault(canisterId : Principal, version : UpgradesAPI.Version) : async UpgradeVaultResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesRun)) {
             return #err(#Unauthorized);
         };
@@ -166,6 +178,8 @@ mixin (
         result;
     };
 
+    type UpgradeShopResult = Result<(), UpgradesAPI.UpgradeError>;
+
     /// Upgrades a registered shop to a wasm version stored in the canister factory. The first shop
     /// upgraded to a version is its canary, and must be canary-eligible (`setCanaryEligible`); others
     /// wait for `approveRollout`. Needs `Upgrades.Run`.
@@ -173,7 +187,7 @@ mixin (
         canisterId : Principal,
         version : UpgradesAPI.Version,
         args : Types.ShopInitArgs,
-    ) : async Result<(), UpgradesAPI.UpgradeError> {
+    ) : async UpgradeShopResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesRun)) {
             return #err(#Unauthorized);
         };
@@ -192,10 +206,12 @@ mixin (
         result;
     };
 
+    type ApproveRolloutResult = Result<UpgradesAPI.Rollout, UpgradesAPI.ApproveError>;
+
     /// Lets every shop or vault upgrade to `version`, once its canary runs it, and makes it the
     /// version new shops or vaults get when it's newer than the current one. Check the canary works
     /// before approving. A yanked version is refused. Needs `Upgrades.Approve`.
-    public shared ({ caller }) func approveRollout(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async Result<UpgradesAPI.Rollout, UpgradesAPI.ApproveError> {
+    public shared ({ caller }) func approveRollout(name : UpgradesAPI.WasmName, version : UpgradesAPI.Version) : async ApproveRolloutResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesApprove)) {
             return #err(#Unauthorized);
         };
@@ -207,10 +223,12 @@ mixin (
         result;
     };
 
+    type SetCanaryEligibleResult = Result<(), { #Unauthorized; #NotFound; #SelfManaged }>;
+
     /// Allows (`eligible = true`) or stops a registered shop's shop and vault being the canary of a
     /// new version (BRE-147). Mark test shops, not merchants' live ones. Rollouts that already have a
     /// canary keep it. Needs `Upgrades.Run`.
-    public shared ({ caller }) func setCanaryEligible(shopId : Principal, eligible : Bool) : async Result<(), { #Unauthorized; #NotFound; #SelfManaged }> {
+    public shared ({ caller }) func setCanaryEligible(shopId : Principal, eligible : Bool) : async SetCanaryEligibleResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesRun)) {
             return #err(#Unauthorized);
         };
@@ -227,27 +245,33 @@ mixin (
         #ok;
     };
 
+    type ListCanaryShopsResult = Result<[Principal], { #Unauthorized }>;
+
     /// The registered shops whose shop or vault may be a new version's canary. Needs `Upgrades.View`.
-    public query ({ caller }) func listCanaryShops() : async Result<[Principal], { #Unauthorized }> {
+    public query ({ caller }) func listCanaryShops() : async ListCanaryShopsResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesView)) {
             return #err(#Unauthorized);
         };
         #ok(UpgradesAPI.listCanaryShops(upgradesState, isShopCanister));
     };
 
+    type ListRolloutsResult = Result<[UpgradesAPI.Rollout], { #Unauthorized }>;
+
     /// Every wasm version core has upgraded a canister to, with its canary and whether it's approved.
     /// Needs `Upgrades.View`.
-    public query ({ caller }) func listRollouts() : async Result<[UpgradesAPI.Rollout], { #Unauthorized }> {
+    public query ({ caller }) func listRollouts() : async ListRolloutsResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesView)) {
             return #err(#Unauthorized);
         };
         #ok(UpgradesAPI.listRollouts(upgradesState));
     };
 
+    type RestoreSnapshotResult = Result<(), UpgradesAPI.RestoreError>;
+
     /// Loads core's snapshot of a shop or vault, taken just before its last upgrade: its wasm and
     /// state go back to how they were then, and anything recorded since is lost. For an upgrade
     /// that broke the canister. Needs `Upgrades.Run`.
-    public shared ({ caller }) func restoreSnapshot(canisterId : Principal) : async Result<(), UpgradesAPI.RestoreError> {
+    public shared ({ caller }) func restoreSnapshot(canisterId : Principal) : async RestoreSnapshotResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesRun)) {
             return #err(#Unauthorized);
         };
@@ -267,9 +291,11 @@ mixin (
         result;
     };
 
+    type StartCanisterResult = Result<(), UpgradesAPI.StartError>;
+
     /// Starts a shop or vault that an upgrade or restore left stopped (it returned `#StartFailed`).
     /// Needs `Upgrades.Run`.
-    public shared ({ caller }) func startCanister(canisterId : Principal) : async Result<(), UpgradesAPI.StartError> {
+    public shared ({ caller }) func startCanister(canisterId : Principal) : async StartCanisterResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesRun)) {
             return #err(#Unauthorized);
         };

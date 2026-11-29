@@ -21,18 +21,26 @@ mixin (team : Permissions.Access, logger : Logger.BoundLogger, onChange : (calle
         team.myPermissions(caller);
     };
 
+    type RolePage = Pagination.Page<Permissions.RoleView, Permissions.RoleId>;
+    type ListRolesResult = Result<RolePage, Permissions.Error>;
+
     /// Roles in ID order. Needs `Team.View`.
-    public query ({ caller }) func listRoles(after : ?Permissions.RoleId, limit : ?Nat) : async Result<Pagination.Page<Permissions.RoleView, Permissions.RoleId>, Permissions.Error> {
+    public query ({ caller }) func listRoles(after : ?Permissions.RoleId, limit : ?Nat) : async ListRolesResult {
         team.pageRoles(caller, after, limit);
     };
 
+    type MemberPage = Pagination.Page<Permissions.Member, Principal>;
+    type ListMembersResult = Result<MemberPage, Permissions.Error>;
+
     /// Members (principals with at least one role) in principal order. Needs `Team.View`.
-    public query ({ caller }) func listMembers(after : ?Principal, limit : ?Nat) : async Result<Pagination.Page<Permissions.Member, Principal>, Permissions.Error> {
+    public query ({ caller }) func listMembers(after : ?Principal, limit : ?Nat) : async ListMembersResult {
         team.pageMembers(caller, after, limit);
     };
 
+    type CreateRoleResult = Result<Permissions.RoleId, Permissions.Error>;
+
     /// Needs `Team.EditRoles` and every permission in the role.
-    public shared ({ caller }) func createRole(name : Text, permissions : [Permissions.PermissionId]) : async Result<Permissions.RoleId, Permissions.Error> {
+    public shared ({ caller }) func createRole(name : Text, permissions : [Permissions.PermissionId]) : async CreateRoleResult {
         let result = team.createRole(caller, name, permissions);
         switch (result) {
             case (#ok(id)) {
@@ -44,8 +52,10 @@ mixin (team : Permissions.Access, logger : Logger.BoundLogger, onChange : (calle
         result;
     };
 
+    type UpdateRoleResult = Result<(), Permissions.Error>;
+
     /// Needs `Team.EditRoles` and every permission in the role before and after.
-    public shared ({ caller }) func updateRole(id : Permissions.RoleId, name : Text, permissions : [Permissions.PermissionId]) : async Result<(), Permissions.Error> {
+    public shared ({ caller }) func updateRole(id : Permissions.RoleId, name : Text, permissions : [Permissions.PermissionId]) : async UpdateRoleResult {
         let result = team.updateRole(caller, id, name, permissions);
         if (result == #ok) {
             logger.info("Updated role " # debug_show (id) # " to \"" # name # "\" with " # debug_show (permissions) # " (by " # caller.toText() # ")");
@@ -54,8 +64,10 @@ mixin (team : Permissions.Access, logger : Logger.BoundLogger, onChange : (calle
         result;
     };
 
+    type DeleteRoleResult = Result<(), Permissions.Error>;
+
     /// Deletes the role and takes it from its members. Needs `Team.EditRoles` and every permission in the role.
-    public shared ({ caller }) func deleteRole(id : Permissions.RoleId) : async Result<(), Permissions.Error> {
+    public shared ({ caller }) func deleteRole(id : Permissions.RoleId) : async DeleteRoleResult {
         let result = team.deleteRole(caller, id);
         if (result == #ok) {
             logger.info("Deleted role " # debug_show (id) # " (by " # caller.toText() # ")");
@@ -64,8 +76,10 @@ mixin (team : Permissions.Access, logger : Logger.BoundLogger, onChange : (calle
         result;
     };
 
+    type AssignRoleResult = Result<(), Permissions.Error>;
+
     /// Needs `Team.AssignRoles` and every permission in the role.
-    public shared ({ caller }) func assignRole(principal : Principal, id : Permissions.RoleId) : async Result<(), Permissions.Error> {
+    public shared ({ caller }) func assignRole(principal : Principal, id : Permissions.RoleId) : async AssignRoleResult {
         let result = team.assign(caller, principal, id);
         if (result == #ok) {
             logger.info("Assigned role " # debug_show (id) # " to " # principal.toText() # " (by " # caller.toText() # ")");
@@ -74,8 +88,10 @@ mixin (team : Permissions.Access, logger : Logger.BoundLogger, onChange : (calle
         result;
     };
 
+    type UnassignRoleResult = Result<(), Permissions.Error>;
+
     /// Needs `Team.AssignRoles` and every permission in the role.
-    public shared ({ caller }) func unassignRole(principal : Principal, id : Permissions.RoleId) : async Result<(), Permissions.Error> {
+    public shared ({ caller }) func unassignRole(principal : Principal, id : Permissions.RoleId) : async UnassignRoleResult {
         let result = team.unassign(caller, principal, id);
         if (result == #ok) {
             logger.info("Unassigned role " # debug_show (id) # " from " # principal.toText() # " (by " # caller.toText() # ")");

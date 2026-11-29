@@ -16,10 +16,12 @@ mixin (savedAddresses : AddressesAPI.AddressesByUser, userRegistry : Map.Map<Pri
         #ok;
     };
 
+    type SaveMyAddressResult = Result<AddressesAPI.SavedAddress, AddressesAPI.AddressError>;
+
     /// Saves a shipping address with a nickname ("Home") for the caller, up to `MAX_ADDRESSES` (10). The
     /// first one saved, or one saved with `makeDefault`, becomes the default. The caller must be a
     /// registered user (`createUser`), never anonymous.
-    public shared ({ caller }) func saveMyAddress(nickname : Text, address : AddressesAPI.ShippingAddress, makeDefault : Bool) : async Result<AddressesAPI.SavedAddress, AddressesAPI.AddressError> {
+    public shared ({ caller }) func saveMyAddress(nickname : Text, address : AddressesAPI.ShippingAddress, makeDefault : Bool) : async SaveMyAddressResult {
         switch (checkAddressOwner(caller)) {
             case (#err(e)) return #err(e);
             case (#ok) {};
@@ -27,8 +29,10 @@ mixin (savedAddresses : AddressesAPI.AddressesByUser, userRegistry : Map.Map<Pri
         AddressesAPI.add(savedAddresses, caller, nickname, address, makeDefault, Time.now());
     };
 
+    type UpdateMyAddressResult = Result<AddressesAPI.SavedAddress, AddressesAPI.AddressError>;
+
     /// Replaces the nickname and address of the caller's saved address `id`. Registered users only.
-    public shared ({ caller }) func updateMyAddress(id : AddressesAPI.AddressId, nickname : Text, address : AddressesAPI.ShippingAddress) : async Result<AddressesAPI.SavedAddress, AddressesAPI.AddressError> {
+    public shared ({ caller }) func updateMyAddress(id : AddressesAPI.AddressId, nickname : Text, address : AddressesAPI.ShippingAddress) : async UpdateMyAddressResult {
         switch (checkAddressOwner(caller)) {
             case (#err(e)) return #err(e);
             case (#ok) {};
@@ -36,22 +40,28 @@ mixin (savedAddresses : AddressesAPI.AddressesByUser, userRegistry : Map.Map<Pri
         AddressesAPI.update(savedAddresses, caller, id, nickname, address, Time.now());
     };
 
+    type DeleteMyAddressResult = Result<(), AddressesAPI.AddressError>;
+
     /// Deletes the caller's saved address `id`. Refuses anonymous callers.
-    public shared ({ caller }) func deleteMyAddress(id : AddressesAPI.AddressId) : async Result<(), AddressesAPI.AddressError> {
+    public shared ({ caller }) func deleteMyAddress(id : AddressesAPI.AddressId) : async DeleteMyAddressResult {
         if (caller.isAnonymous()) return #err(#Unauthenticated);
         AddressesAPI.remove(savedAddresses, caller, id);
     };
 
+    type SetMyDefaultAddressResult = Result<(), AddressesAPI.AddressError>;
+
     /// Makes the caller's saved address `id` the one checkout fills in, or clears the default when
     /// `id` is null. Refuses anonymous callers.
-    public shared ({ caller }) func setMyDefaultAddress(id : ?AddressesAPI.AddressId) : async Result<(), AddressesAPI.AddressError> {
+    public shared ({ caller }) func setMyDefaultAddress(id : ?AddressesAPI.AddressId) : async SetMyDefaultAddressResult {
         if (caller.isAnonymous()) return #err(#Unauthenticated);
         AddressesAPI.setDefault(savedAddresses, caller, id);
     };
 
+    type SavedAddressPage = Pagination.Page<AddressesAPI.SavedAddress, AddressesAPI.AddressId>;
+
     /// The caller's saved addresses after id `after`, oldest first, a page at a time. Anonymous callers
     /// get an empty page.
-    public query ({ caller }) func listMyAddresses(after : ?AddressesAPI.AddressId, limit : ?Nat) : async Pagination.Page<AddressesAPI.SavedAddress, AddressesAPI.AddressId> {
+    public query ({ caller }) func listMyAddresses(after : ?AddressesAPI.AddressId, limit : ?Nat) : async SavedAddressPage {
         if (caller.isAnonymous()) return { items = []; next = null };
         AddressesAPI.list(savedAddresses, caller, after, limit);
     };

@@ -59,7 +59,8 @@ module {
         shopCanisterId : Principal;
     };
 
-    public type GetUserOrdersResponse = Result<Pagination.Page<UserOrderListing, UserOrderCursor>, { #Unauthenticated }>;
+    public type UserOrderPage = Pagination.Page<UserOrderListing, UserOrderCursor>;
+    public type GetUserOrdersResponse = Result<UserOrderPage, { #Unauthenticated }>;
 
     public func userOrderCursor(l : UserOrderListing) : UserOrderCursor {
         {
@@ -90,9 +91,14 @@ module {
     /// Subscribes core to a shop's events, `trackOrder` included. Throws if a subscribe call fails.
     public type SubscribeToShopEvents = (shopId : Principal) -> async ();
 
+    /// Whether subscribing to a shop's events worked, with the error when it didn't.
+    public type SubscribeOutcome = Result<(), Text>;
+
     public type ShopSubscriptionResult = {
         shopId : Principal;
-        result : Result<(), Text>;
+        result : SubscribeOutcome;
+        /// The details and products resync run once subscribed; null when the subscribe failed.
+        resync : ?ShopResync;
         /// The order catch-up run once subscribed (`#skipped` when the subscribe failed).
         orders : OrderCatchUp;
     };
@@ -632,24 +638,37 @@ module {
         };
     };
 
-    /// Subscribes core to each shop's events again, one at a time, then catches up on the orders
-    /// placed while it wasn't (`catchUpOrders`). Subscribing is idempotent on the shop side, so shops
-    /// that are already subscribed are unaffected. Unregistered shops are skipped with an error,
-    /// since `trackOrder` would ignore them anyway.
-    public func resubscribeShops(api : API, shopIds : [Principal], subscribe : SubscribeToShopEvents, orderLog : OrderLogHooks) : async [ShopSubscriptionResult] {
+    /// Subscribes core to each shop's events again, one at a time, then resyncs its details and
+    /// products (`resyncShop`) and catches up on the orders placed while it wasn't (`catchUpOrders`):
+    /// changes made while core wasn't subscribed reached it through none of them (BRE-233). A shop
+    /// whose resync failed stays in `unsubscribedShops`, so the next subscription check retries it.
+    /// Subscribing is idempotent on the shop side, so shops that are already subscribed are
+    /// unaffected. Unregistered shops are skipped with an error, since core ignores their events.
+    public func resubscribeShops(api : API, shopIds : [Principal], hooks : SubscriptionCheckHooks) : async [ShopSubscriptionResult] {
         let results = List.empty<ShopSubscriptionResult>();
         for (shopId in shopIds.values()) {
             if (api.shopApi.isRegisteredShop(shopId)) {
-                let result = await subscribeShop(api, shopId, subscribe);
-                let orders = switch (result) {
-                    case (#ok) await catchUpOrders(api, shopId, orderLog);
-                    case (#err(_)) #skipped("Core isn't subscribed to the shop");
+                let result = await subscribeShop(api, shopId, hooks.subscribe);
+                switch (result) {
+                    case (#ok) {
+                        let resync = await resyncShop(api, shopId, hooks);
+                        let orders = await catchUpOrders(api, shopId, hooks.orderLog);
+                        results.add({ shopId; result; resync = ?resync; orders });
+                    };
+                    case (#err(_)) {
+                        results.add({
+                            shopId;
+                            result;
+                            resync = null;
+                            orders = #skipped("Core isn't subscribed to the shop");
+                        });
+                    };
                 };
-                results.add({ shopId; result; orders });
             } else {
                 results.add({
                     shopId;
                     result = #err("Shop is not registered");
+                    resync = null;
                     orders = #notRegistered;
                 });
             };
@@ -668,23 +687,41 @@ module {
         subscribe : SubscribeToShopEvents;
         /// A full product sync of the shop into product_index.
         syncProducts : (shopId : Principal) -> async Result<(), Text>;
+        /// Reads the shop's details and presentation and stores them, as a `ShopDetailsUpdated`
+        /// event would have (BRE-233).
+        syncDetails : (shopId : Principal) -> async Result<(), Text>;
     };
+
+    /// Whether a resync worked, with the error when it didn't.
+    public type SyncOutcome = Result<(), Text>;
+
+    /// A resync of a shop core missed events from: its details, then its products. The shop leaves
+    /// `unsubscribedShops` only once both worked.
+    public type ShopResync = {
+        detailsSync : SyncOutcome;
+        productSync : SyncOutcome;
+    };
+
+    /// One of the shop's event kinds. Named apart from history's `EventKind` in core's Candid.
+    public type ShopEventKind = ShopInterface.EventKind;
 
     public type SubscriptionCheck = {
         /// Core gets every event and the shop wasn't listed in `listUnsubscribedShops`.
         #subscribed;
-        /// Core had lost `missing`, subscribed again and resynced the shop's products. A failed
-        /// resync keeps the shop in `listUnsubscribedShops`, so the next check retries it.
+        /// Core had lost `missing`, subscribed again and resynced the shop's details and products. A
+        /// failed resync keeps the shop in `listUnsubscribedShops`, so the next check retries it.
         #resubscribed : {
-            missing : [ShopInterface.EventKind];
-            productSync : Result<(), Text>;
+            missing : [ShopEventKind];
+            productSync : SyncOutcome;
+            detailsSync : SyncOutcome;
         };
         /// Core gets every event, but the shop was in `listUnsubscribedShops` (an earlier subscribe or
-        /// resync failed), so core resynced its products. It leaves the list only if that succeeded.
-        #resynced : { productSync : Result<(), Text> };
+        /// resync failed), so core resynced its details and products. It leaves the list only if both
+        /// succeeded.
+        #resynced : ShopResync;
         /// Core had lost `missing` and couldn't subscribe again: the shop is in `listUnsubscribedShops`.
         #resubscribeFailed : {
-            missing : [ShopInterface.EventKind];
+            missing : [ShopEventKind];
             error : Text;
         };
         /// The shop couldn't say (unreachable, or a version without `getMyEventSubscriptions`). Nothing changed.
@@ -702,8 +739,8 @@ module {
     /// Asks the shop which events core still gets (BRE-195). A shop drops core's subscription when it
     /// is reinstalled, when its Owner removes core, or when core loses its role there, and nothing
     /// tells core: products stop reaching product_index and orders the order index. When core is
-    /// missing from an event, this subscribes again and resyncs the shop's products; a shop whose
-    /// resync failed stays in `unsubscribedShops` and is resynced at the next check. Orders placed in
+    /// missing from an event, this subscribes again and resyncs the shop's details and products; a
+    /// shop whose resync failed stays in `unsubscribedShops` and is resynced at the next check. Orders placed in
     /// the meantime stay missing from the order index: the shop has no way to send them again.
     public func checkShopSubscription(api : API, shopId : Principal, hooks : SubscriptionCheckHooks) : async SubscriptionCheck {
         if (not api.shopApi.isRegisteredShop(shopId)) return #notRegistered;
@@ -714,37 +751,51 @@ module {
         let missing = SHOP_EVENTS.filter(func(e : ShopInterface.EventKind) : Bool = not subscribed.any(func(s : ShopInterface.EventKind) : Bool = s == e));
         if (missing.size() == 0) {
             if (not Set.has(api.unsubscribedShops, Set.phash, shopId)) return #subscribed;
-            let productSync = await resyncProducts(api, shopId, hooks);
-            if (productSync == #ok) Set.delete(api.unsubscribedShops, Set.phash, shopId);
-            return #resynced({ productSync });
+            return #resynced(await resyncShop(api, shopId, hooks));
         };
         api.logger.warning("Shop " # shopText # " no longer sends core " # debug_show missing # " events; subscribing again");
         switch (await subscribeShop(api, shopId, hooks.subscribe)) {
             case (#err(error)) #resubscribeFailed({ missing; error });
             case (#ok) {
-                let productSync = await resyncProducts(api, shopId, hooks);
-                if (productSync == #ok) {
-                    api.logger.info("Subscribed to shop " # shopText # " again and resynced its products; orders it placed while unsubscribed aren't in the order index");
+                let resync = await resyncShop(api, shopId, hooks);
+                if (resyncSucceeded(resync)) {
+                    api.logger.info("Subscribed to shop " # shopText # " again and resynced its details and products");
                 };
-                #resubscribed({ missing; productSync });
+                #resubscribed({ missing; productSync = resync.productSync; detailsSync = resync.detailsSync });
             };
         };
     };
 
-    /// A full product sync of `shopId`. On failure the shop stays in (or goes back to)
-    /// `unsubscribedShops`, so the next check tries again.
-    func resyncProducts(api : API, shopId : Principal, hooks : SubscriptionCheckHooks) : async Result<(), Text> {
-        let productSync = try { await hooks.syncProducts(shopId) } catch (e) {
+    public func resyncSucceeded(resync : ShopResync) : Bool {
+        resync.detailsSync == #ok and resync.productSync == #ok;
+    };
+
+    /// Reloads `shopId`'s details, then fully syncs its products. The shop leaves
+    /// `unsubscribedShops` once both worked; otherwise it stays in (or goes back to) it, so the next
+    /// check tries again.
+    func resyncShop(api : API, shopId : Principal, hooks : SubscriptionCheckHooks) : async ShopResync {
+        let detailsSync = await resyncPart(api, shopId, "details", hooks.syncDetails);
+        let productSync = await resyncPart(api, shopId, "products", hooks.syncProducts);
+        let resync = { detailsSync; productSync };
+        if (resyncSucceeded(resync)) {
+            Set.delete(api.unsubscribedShops, Set.phash, shopId);
+        } else {
+            Set.add(api.unsubscribedShops, Set.phash, shopId);
+        };
+        resync;
+    };
+
+    func resyncPart(api : API, shopId : Principal, part : Text, sync : (shopId : Principal) -> async Result<(), Text>) : async SyncOutcome {
+        let outcome = try { await sync(shopId) } catch (e) {
             #err(Error.message(e));
         };
-        switch (productSync) {
+        switch (outcome) {
             case (#ok) {};
             case (#err(msg)) {
-                Set.add(api.unsubscribedShops, Set.phash, shopId);
-                api.logger.error("Couldn't resync the products of shop " # Principal.toText(shopId) # "; the next check tries again: " # msg);
+                api.logger.error("Couldn't resync the " # part # " of shop " # Principal.toText(shopId) # "; the next check tries again: " # msg);
             };
         };
-        productSync;
+        outcome;
     };
 
     /// `checkShopSubscription` for each shop, one at a time, each followed by `catchUpOrders` for
@@ -769,7 +820,8 @@ module {
     public type SubscriptionCheckTrigger = { #scheduled; #requested };
 
     /// How many shops a background subscription check has checked so far, by outcome. A shop whose
-    /// resubscribe or resync succeeded but whose product resync failed counts under `resyncFailed`.
+    /// resubscribe or resync succeeded but whose details or product resync failed counts under
+    /// `resyncFailed`.
     public type SubscriptionCheckTally = {
         checked : Nat;
         subscribed : Nat;
@@ -817,10 +869,10 @@ module {
             case (#subscribed) {
                 { counted with subscribed = tally.subscribed + 1 };
             };
-            case (#resubscribed({ productSync = #ok })) {
+            case (#resubscribed({ detailsSync = #ok; productSync = #ok })) {
                 { counted with resubscribed = tally.resubscribed + 1 };
             };
-            case (#resynced({ productSync = #ok })) {
+            case (#resynced({ detailsSync = #ok; productSync = #ok })) {
                 { counted with resynced = tally.resynced + 1 };
             };
             case (#resubscribed(_) or #resynced(_)) {

@@ -4,6 +4,7 @@ import Time "mo:core/Time";
 
 import XRC "canister:xrc";
 
+import PaymentCurrency "lib/payment_currency";
 import ShopThemes "lib/shop_theme";
 import StorefrontLayouts "lib/storefront_layout";
 import Music "lib/music";
@@ -13,10 +14,7 @@ module {
     public type ProductId = Nat32;
     public type VariantId = Nat32;
     public type OrderId = Nat32;
-    public type Currency = {
-        class_ : { #Cryptocurrency; #FiatCurrency };
-        symbol : Text;
-    };
+    public type Currency = PaymentCurrency.Currency;
     public type SKU = Text;
 
     public type PriceContext = {
@@ -141,14 +139,9 @@ module {
         };
     };
 
-    // Use "minor units" (cents) to avoid floats.
-    public type Money = {
-        currency : Currency;
-        amount : Nat64;
-        metadata : {
-            decimals : Nat32; // e.g. 2 for USD, 8 for ICP
-        };
-    };
+    /// An amount in minor units (cents, e8s) with its currency's decimals. Defined in
+    /// `lib/payment_currency`, which tests can import (this file imports `canister:xrc`).
+    public type Money = PaymentCurrency.Money;
 
     public type OrderStatus = {
         #created; // order record exists, not yet paid

@@ -29,9 +29,11 @@ mixin (
     orders : Map.Map<OrderId, Order>,
     authService : AuthService.AuthService,
 ) {
+    type GetDashboardResult = Result<Dashboard.Dashboard, { #Unauthorized : Text }>;
+
     /// Owner or Admin: everything the admin dashboard shows, in one call (BRE-146). See
     /// `Dashboard.Dashboard` for each field. Reads every order, like `listOrders`.
-    public query ({ caller }) func getDashboard() : async Result<Dashboard.Dashboard, { #Unauthorized : Text }> {
+    public query ({ caller }) func getDashboard() : async GetDashboardResult {
         if (not AdminAccess.canViewDashboard(authService, caller)) {
             return #err(#Unauthorized("Only the shop's Owner and Admins can see its dashboard"));
         };

@@ -11,11 +11,13 @@ import HistoryAPI "../api/history";
 /// Published shop and vault releases, for merchants who manage their own shop (BRE-79; see
 /// `api/releases`).
 mixin (adminApi : AdminAPI.API, releasesState : ReleasesAPI.State, history : HistoryAPI.State) {
+    type PublishReleaseResult = Result<ReleasesAPI.Release, ReleasesAPI.PublishError>;
+
     /// Publishes a shop or vault wasm version stored in the canister factory, with release notes
     /// (at most `MAX_NOTES` characters), so self-managed merchants can install it. Core records the
     /// SHA-256 the factory computed on upload. Publish a version once its rollout is approved; a
     /// yanked version is refused. Needs `Upgrades.Approve`.
-    public shared ({ caller }) func publishRelease(name : Siblings.WasmName, version : Siblings.Version, notes : Text) : async Result<ReleasesAPI.Release, ReleasesAPI.PublishError> {
+    public shared ({ caller }) func publishRelease(name : Siblings.WasmName, version : Siblings.Version, notes : Text) : async PublishReleaseResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.upgradesApprove)) {
             return #err(#Unauthorized);
         };
@@ -44,10 +46,12 @@ mixin (adminApi : AdminAPI.API, releasesState : ReleasesAPI.State, history : His
         ReleasesAPI.list(releasesState);
     };
 
+    type GetShopReleaseResult = Result<Blob, { #NotPublished }>;
+
     /// The wasm of a published release, from the canister factory. Public; only published
     /// versions. A composite query, so the answer isn't certified: check its SHA-256 against
     /// `listShopReleases`.
-    public composite query func getShopRelease(name : Siblings.WasmName, version : Siblings.Version) : async Result<Blob, { #NotPublished }> {
+    public composite query func getShopRelease(name : Siblings.WasmName, version : Siblings.Version) : async GetShopReleaseResult {
         let release = switch (ReleasesAPI.get(releasesState, name, version)) {
             case (?r) { r };
             case (null) { return #err(#NotPublished) };

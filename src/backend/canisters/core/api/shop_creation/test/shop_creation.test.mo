@@ -67,7 +67,7 @@ func setupWithBalanceProbe(balance : Nat) : Setup and {
         state = ShopCreationAPI.newState();
         self = core;
         ledgers = {
-            mocked.ledgers with balanceOf = func(currency : ShopCreationAPI.Currency, account : ShopCreationAPI.Account) : async Nat {
+            mocked.ledgers with balanceOf = func(currency : ShopCreationAPI.QuoteCurrency, account : ShopCreationAPI.Account) : async Nat {
                 let runProbe = probe.duringBalanceCheck;
                 probe.duringBalanceCheck := func() : async () {};
                 await runProbe();

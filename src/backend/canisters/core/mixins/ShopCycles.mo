@@ -40,22 +40,26 @@ mixin (
         );
     };
 
+    type GetShopCyclesResult = Result<[ShopCyclesAPI.CanisterRunway], { #NotFound }>;
+
     /// The shop's and vault's balances and time left as of core's last reading (at most a day
     /// old). Anyone may call it: a shop's cycle balance is already public through its own
     /// `getCyclesBalance`.
-    public query func getShopCycles(shopId : Principal) : async Result<[ShopCyclesAPI.CanisterRunway], { #NotFound }> {
+    public query func getShopCycles(shopId : Principal) : async GetShopCyclesResult {
         if (not Map.has(shopRegistry, Map.phash, shopId)) {
             return #err(#NotFound);
         };
         #ok(shopRunways(shopId));
     };
 
+    type RefreshShopCyclesResult = Result<[ShopCyclesAPI.CanisterRunway], { #Unauthorized; #NotFound; #RateLimited }>;
+
     /// Reads the shop's and vault's balances again (after a top-up, say) and returns them as
     /// `getShopCycles` does. Registered users only, and a canister read in the last 5 minutes isn't
     /// read again. Each user may also trigger at most 20 reads an hour (a shop and its
     /// vault are two), else `#RateLimited`, so no one can sweep every shop. No owner
     /// check: the result is public anyway (see `getShopCycles`).
-    public shared ({ caller }) func refreshShopCycles(shopId : Principal) : async Result<[ShopCyclesAPI.CanisterRunway], { #Unauthorized; #NotFound; #RateLimited }> {
+    public shared ({ caller }) func refreshShopCycles(shopId : Principal) : async RefreshShopCyclesResult {
         if (caller.isAnonymous() or not Map.has(userRegistry, Map.phash, caller)) {
             return #err(#Unauthorized);
         };

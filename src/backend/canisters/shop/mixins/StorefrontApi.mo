@@ -20,10 +20,12 @@ mixin (storefront : StorefrontSettings, media : MediaSettings, authService : Aut
         storefront.theme;
     };
 
+    type UpdateShopThemeResult = Result<(), ShopThemes.UpdateThemeError>;
+
     /// Sets the storefront theme, or with null goes back to the marketplace's look. Needs
     /// `Storefront.Edit` and a signed-in caller. Rejects (`#ContrastTooLow`, naming each pairing) a theme
     /// whose colors don't meet WCAG AA everywhere the storefront and checkout use them.
-    public shared ({ caller }) func updateShopTheme(theme : ?ShopTheme) : async Result<(), ShopThemes.UpdateThemeError> {
+    public shared ({ caller }) func updateShopTheme(theme : ?ShopTheme) : async UpdateShopThemeResult {
         let result = ShopThemes.update(storefront, authService, caller, theme);
         switch (result, theme) {
             case (#ok, ?t) logger.info("Set the storefront theme (" # debug_show (t.colorScheme) # " scheme, " # debug_show (t.fonts) # " fonts)");
@@ -47,19 +49,23 @@ mixin (storefront : StorefrontSettings, media : MediaSettings, authService : Aut
         Layouts.publishedView(storefront, media.mediaCanisterId);
     };
 
+    type GetStorefrontEditorResult = Result<Layouts.EditorState, { #Unauthorized : Text }>;
+
     /// The draft layout and its revision, for the editor. Needs `Storefront.Edit`, so unpublished pages
     /// stay private.
-    public shared query ({ caller }) func getStorefrontEditor() : async Result<Layouts.EditorState, { #Unauthorized : Text }> {
+    public shared query ({ caller }) func getStorefrontEditor() : async GetStorefrontEditorResult {
         if (not Layouts.canReadDraft(authService, caller)) {
             return #err(#Unauthorized("Viewing the storefront draft needs the Storefront.Edit permission"));
         };
         #ok(Layouts.editorState(storefront));
     };
 
+    type SaveStorefrontDraftResult = Result<Nat, Layouts.SaveDraftError>;
+
     /// Saves the draft layout and returns the new revision. Needs `Storefront.Edit`, a signed-in caller
     /// and the revision the editor last saw (`#RevisionConflict` otherwise). Every limit is checked and
     /// the theme must pass WCAG AA before anything is stored.
-    public shared ({ caller }) func saveStorefrontDraft(layout : Layouts.LayoutInput, expectedRevision : Nat) : async Result<Nat, Layouts.SaveDraftError> {
+    public shared ({ caller }) func saveStorefrontDraft(layout : Layouts.LayoutInput, expectedRevision : Nat) : async SaveStorefrontDraftResult {
         let result = Layouts.saveDraft(storefront, authService, caller, layout, expectedRevision);
         switch (result) {
             case (#ok(revision)) logger.info("Saved the storefront draft (revision " # debug_show (revision) # ", " # debug_show (layout.home.size()) # " sections)");
@@ -68,9 +74,11 @@ mixin (storefront : StorefrontSettings, media : MediaSettings, authService : Aut
         result;
     };
 
+    type PublishStorefrontResult = Result<(), Layouts.PublishError>;
+
     /// Publishes the draft: buyers see it from now on. Needs `Storefront.Edit`, a signed-in caller and the
     /// current revision.
-    public shared ({ caller }) func publishStorefront(expectedRevision : Nat) : async Result<(), Layouts.PublishError> {
+    public shared ({ caller }) func publishStorefront(expectedRevision : Nat) : async PublishStorefrontResult {
         let result = Layouts.publish(storefront, authService, caller, expectedRevision);
         switch (result) {
             case (#ok) logger.info("Published the storefront (revision " # debug_show (expectedRevision) # ")");
@@ -79,9 +87,11 @@ mixin (storefront : StorefrontSettings, media : MediaSettings, authService : Aut
         result;
     };
 
+    type DiscardStorefrontDraftResult = Result<Nat, Layouts.PublishError>;
+
     /// Throws away unpublished changes: the draft goes back to the published layout. Needs
     /// `Storefront.Edit`, a signed-in caller and the current revision. Returns the new revision.
-    public shared ({ caller }) func discardStorefrontDraft(expectedRevision : Nat) : async Result<Nat, Layouts.PublishError> {
+    public shared ({ caller }) func discardStorefrontDraft(expectedRevision : Nat) : async DiscardStorefrontDraftResult {
         let result = Layouts.discardDraft(storefront, authService, caller, expectedRevision);
         switch (result) {
             case (#ok(_)) logger.info("Discarded the storefront draft");

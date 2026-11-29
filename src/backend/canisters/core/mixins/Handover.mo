@@ -40,29 +40,35 @@ mixin (
         };
     };
 
+    type GetShopControlResult = Result<HandoverAPI.ControlStatus, { #NotFound }>;
+
     /// Who controls a registered shop and its vault: core, core and a pending new controller, or
     /// the merchant's own principal. Public: a canister's controllers are public on the IC anyway.
-    public query func getShopControl(shopId : Principal) : async Result<HandoverAPI.ControlStatus, { #NotFound }> {
+    public query func getShopControl(shopId : Principal) : async GetShopControlResult {
         if (not Map.has(shopRegistry, Map.phash, shopId)) {
             return #err(#NotFound);
         };
         #ok(HandoverAPI.status(handoverState, shopId));
     };
 
+    type StartShopHandoverResult = Result<(), HandoverAPI.HandoverError>;
+
     /// Starts handing the shop and its vault over to `controller`, a principal the merchant
     /// controls (an `icp identity` or a wallet; not their Breeze sign-in). Core adds it as a
     /// controller of both, next to core, and nothing more happens until `controller` itself calls
     /// `confirmShopHandover`. Shop owner only.
-    public shared ({ caller }) func startShopHandover(shopId : Principal, controller : Principal) : async Result<(), HandoverAPI.HandoverError> {
+    public shared ({ caller }) func startShopHandover(shopId : Principal, controller : Principal) : async StartShopHandoverResult {
         let result = await HandoverAPI.start(handoverDeps(), caller, shopId, controller);
         if (result == #ok) ignore HistoryAPI.record(history, caller, ?shopId, #handoverStarted({ controller }));
         result;
     };
 
+    type ConfirmShopHandoverResult = Result<HandoverAPI.SelfManaged, HandoverAPI.HandoverError>;
+
     /// Finishes a handover: called by the new controller itself, which proves the principal is in
     /// the merchant's hands. Core removes itself as a controller of the vault and the shop, and
     /// stops upgrading them. Retry after `#UpdateFailed`.
-    public shared ({ caller }) func confirmShopHandover(shopId : Principal) : async Result<HandoverAPI.SelfManaged, HandoverAPI.HandoverError> {
+    public shared ({ caller }) func confirmShopHandover(shopId : Principal) : async ConfirmShopHandoverResult {
         let result = await HandoverAPI.confirm(handoverDeps(), caller, shopId);
         switch (result) {
             case (#ok(_)) ignore HistoryAPI.record(history, caller, ?shopId, #handoverConfirmed);
@@ -71,17 +77,21 @@ mixin (
         result;
     };
 
+    type CancelShopHandoverResult = Result<(), HandoverAPI.HandoverError>;
+
     /// Cancels a pending handover: core is again the only controller of the shop and its vault.
     /// The shop owner or the pending controller.
-    public shared ({ caller }) func cancelShopHandover(shopId : Principal) : async Result<(), HandoverAPI.HandoverError> {
+    public shared ({ caller }) func cancelShopHandover(shopId : Principal) : async CancelShopHandoverResult {
         let result = await HandoverAPI.cancel(handoverDeps(), caller, shopId);
         if (result == #ok) ignore HistoryAPI.record(history, caller, ?shopId, #handoverCancelled);
         result;
     };
 
+    type HandBackShopResult = Result<(), HandoverAPI.HandoverError>;
+
     /// Lets core manage a self-managed shop again, once the merchant has added core back as a
     /// controller of the shop and its vault. The shop owner or the self-managed controller.
-    public shared ({ caller }) func handBackShop(shopId : Principal) : async Result<(), HandoverAPI.HandoverError> {
+    public shared ({ caller }) func handBackShop(shopId : Principal) : async HandBackShopResult {
         let result = await HandoverAPI.handBack(handoverDeps(), caller, shopId);
         if (result == #ok) ignore HistoryAPI.record(history, caller, ?shopId, #handedBack);
         result;

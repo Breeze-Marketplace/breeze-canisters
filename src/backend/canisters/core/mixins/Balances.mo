@@ -27,8 +27,10 @@ mixin (
     shopCreationState : ShopCreationAPI.State,
     emptyQuoteDeposits : CoreSet.Set<Nat>,
 ) {
+    type GetWalletBalanceResult = Result<Nat, { #Unauthorized }>;
+
     /// Core's own main-account ICP balance. Needs `Balances.View`.
-    public shared ({ caller }) func getWalletBalance() : async Result<Nat, { #Unauthorized }> {
+    public shared ({ caller }) func getWalletBalance() : async GetWalletBalanceResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.balancesView)) {
             return #err(#Unauthorized);
         };
@@ -40,12 +42,14 @@ mixin (
         Cycles.balance();
     };
 
+    type GetMarketplaceBalancesResult = Result<BalancesAPI.Balances, { #Unauthorized }>;
+
     /// Core's ICP (e8s) and ckUSDC (6 decimals) balances, totalled over its subaccounts: the main
     /// account and each shop creation quote's deposit account, except the deposits of settled
     /// quotes (claimed, refunded, or unpaid past their grace period) that an earlier call found
     /// empty (BRE-101). Core keeps no accounts for users (BRE-83). `accounts` lists the main
     /// account and every other account that holds funds. Needs `Balances.View`.
-    public shared ({ caller }) func getMarketplaceBalances() : async Result<BalancesAPI.Balances, { #Unauthorized }> {
+    public shared ({ caller }) func getMarketplaceBalances() : async GetMarketplaceBalancesResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.balancesView)) {
             return #err(#Unauthorized);
         };
@@ -82,10 +86,12 @@ mixin (
         );
     };
 
+    type GetCanisterCyclesResult = Result<[CyclesAPI.CanisterCycles], { #Unauthorized }>;
+
     /// Cycle balances and freezing thresholds of core, product_index, canister_factory and the
     /// frontend, read with canister_status (scripts/setup.sh makes core a status viewer of each).
     /// Shops and vaults aren't listed. A canister core can't read shows an error row. Needs `Cycles.View`.
-    public shared ({ caller }) func getCanisterCycles() : async Result<[CyclesAPI.CanisterCycles], { #Unauthorized }> {
+    public shared ({ caller }) func getCanisterCycles() : async GetCanisterCyclesResult {
         if (not AdminAPI.has(adminApi, caller, PlatformPermissions.cyclesView)) {
             return #err(#Unauthorized);
         };

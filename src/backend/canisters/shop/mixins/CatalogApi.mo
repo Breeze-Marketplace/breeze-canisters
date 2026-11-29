@@ -48,9 +48,11 @@ mixin (
         return ProductService.getProduct(productService, id);
     };
 
+    type ProductPage = Pagination.Page<CatalogProduct, ProductId>;
+
     /// Product records (catalog view without merged inventory fields), each variant with the release it
     /// sells, a page at a time in ID order (see `lib/Pagination`: pass `next` back as `after`).
-    public query func getProducts(after : ?ProductId, limit : ?Nat) : async Pagination.Page<CatalogProduct, ProductId> {
+    public query func getProducts(after : ?ProductId, limit : ?Nat) : async ProductPage {
         Pagination.page(Map.toArray(products), func((id, _) : (ProductId, Product)) : ProductId = id, Nat32.compare, after, limit) |> Pagination.map(_, func((_, p) : (ProductId, Product)) : CatalogProduct = catalogProduct(p));
     };
 
@@ -60,11 +62,13 @@ mixin (
         };
     };
 
+    type CreateProductResult = Result<Product, { #InputError : Text; #InternalError : Text; #Unauthorized : Text }>;
+
     /// Creates a product from `input`, assigns IDs and inventory rows, and rejects an SKU listed twice or already used. Owner or Admin.
     /// If any variant is `#Active`, the product becomes `#Active` and subscribers are notified.
     public shared ({ caller }) func createProduct(
         input : ProductService.CreateProductInput
-    ) : async Result<Product, { #InputError : Text; #InternalError : Text; #Unauthorized : Text }> {
+    ) : async CreateProductResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.productsEdit)) {
             return #err(#Unauthorized("Insufficient role to create products"));
         };
@@ -84,6 +88,8 @@ mixin (
         return #ok(product);
     };
 
+    type UpdateProductResult = Result<Product, { #InputError : Text; #InternalError : Text; #Unauthorized : Text }>;
+
     /// Updates product `input.id` and its variants, matched by SKU: new SKUs create new variant IDs and inventory,
     /// and variants left out are removed. Rejects an SKU listed twice or used by another product, and
     /// leaving out (or renaming the SKU of) a variant a buyer gets a release through, paid or awaiting payment: archive it
@@ -91,7 +97,7 @@ mixin (
     /// Active products trigger a product-updated notification.
     public shared ({ caller }) func updateProduct(
         input : ProductService.UpdateProductInput
-    ) : async Result<Product, { #InputError : Text; #InternalError : Text; #Unauthorized : Text }> {
+    ) : async UpdateProductResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.productsEdit)) {
             return #err(#Unauthorized("Insufficient role to update products"));
         };
@@ -123,10 +129,12 @@ mixin (
         return #ok(product);
     };
 
+    type ArchiveProductResult = Result<Product, { #InputError : Text; #InternalError : Text; #Unauthorized : Text }>;
+
     /// Archives the product and every variant (`#Archived`) and notifies product-deleted listeners. Owner or Admin.
     public shared ({ caller }) func archiveProduct(
         id : ProductId
-    ) : async Result<Product, { #InputError : Text; #InternalError : Text; #Unauthorized : Text }> {
+    ) : async ArchiveProductResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.productsEdit)) {
             return #err(#Unauthorized("Insufficient role to archive products"));
         };
@@ -141,11 +149,13 @@ mixin (
         return #ok(product);
     };
 
+    type DeleteProductResult = Result<(), { #InputError : Text; #InternalError : Text; #Unauthorized : Text }>;
+
     /// Permanently removes the product, variants, and inventory; order history keeps line snapshots.
     /// Refuses a product with a variant a buyer gets a release through, paid or awaiting payment: archive it instead (BRE-192).
     public shared ({ caller }) func deleteProduct(
         id : ProductId
-    ) : async Result<(), { #InputError : Text; #InternalError : Text; #Unauthorized : Text }> {
+    ) : async DeleteProductResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.productsEdit)) {
             return #err(#Unauthorized("Insufficient role to delete products"));
         };
@@ -169,10 +179,12 @@ mixin (
         return ProductService.getProductAttributeConfig(productService, productId);
     };
 
+    type SetProductAttributeConfigResult = Result<(), { #InputError : Text; #InternalError : Text; #Unauthorized : Text }>;
+
     public shared ({ caller }) func setProductAttributeConfig(
         productId : ProductId,
         config : ProductAttributeConfig,
-    ) : async Result<(), { #InputError : Text; #InternalError : Text; #Unauthorized : Text }> {
+    ) : async SetProductAttributeConfigResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.productsEdit)) {
             return #err(#Unauthorized("Insufficient role to set product attribute config"));
         };
@@ -213,9 +225,11 @@ mixin (
         return List.toArray(categoryList);
     };
 
+    type InventoryPage = Pagination.Page<InventoryItem, VariantId>;
+
     /// Owner or Admin: one row per inventory entry with variant/product labels, available qty, and stock
     /// status, a page at a time in variant ID order. Other callers get an empty page (BRE-105).
-    public query ({ caller }) func getInventory(after : ?VariantId, limit : ?Nat) : async Pagination.Page<InventoryItem, VariantId> {
+    public query ({ caller }) func getInventory(after : ?VariantId, limit : ?Nat) : async InventoryPage {
         if (not AdminAccess.canViewInventory(authService, caller)) {
             return { items = []; next = null };
         };
@@ -260,10 +274,12 @@ mixin (
         Pagination.page(List.toArray(list), func(item : InventoryItem) : VariantId = item.variant.id, Nat32.compare, after, limit);
     };
 
+    type UpdateInventoryResult = Result<InventoryItem, { #InputError : Text; #NotFoundError : Text; #Unauthorized : Text }>;
+
     /// Applies `stockDelta` and `reservedDelta` to `input.variantId`, optionally updates low-stock threshold. Owner or Admin.
     public shared ({ caller }) func updateInventory(
         input : UpdateInventoryRequest
-    ) : async Result<InventoryItem, { #InputError : Text; #NotFoundError : Text; #Unauthorized : Text }> {
+    ) : async UpdateInventoryResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.inventoryEdit)) {
             return #err(#Unauthorized("Insufficient role to update inventory"));
         };

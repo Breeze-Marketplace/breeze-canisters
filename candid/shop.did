@@ -5,6 +5,14 @@ type WithdrawalAddress =
    owner: principal;
    subaccount: opt blob;
  };
+type WithdrawFundsResult = 
+ variant {
+   err: WithdrawError;
+   ok: record {
+         amount: nat;
+         blockIndex: nat;
+       };
+ };
 type WithdrawError = 
  variant {
    Busy;
@@ -17,6 +25,13 @@ type WithdrawError =
    TransferError: text;
    Unauthorized: text;
    UnsupportedToken: text;
+ };
+type WalletAccount = 
+ record {
+   identifier: text;
+   name: opt text;
+   owner: principal;
+   subaccount: opt blob;
  };
 type VariantInput = 
  record {
@@ -79,10 +94,44 @@ type ValidationError =
                  };
    TooManySections: record {max: nat;};
  };
+type UpdateTrackResult = 
+ variant {
+   err: MusicError;
+   ok: Track;
+ };
 type UpdateThemeError = 
  variant {
    ContrastTooLow: vec ContrastFailure;
    Unauthorized: text;
+ };
+type UpdateShopThemeResult = 
+ variant {
+   err: UpdateThemeError;
+   ok;
+ };
+type UpdateShopDetailsResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok;
+ };
+type UpdateRoleResult = 
+ variant {
+   err: Error;
+   ok;
+ };
+type UpdateReleaseResult = 
+ variant {
+   err: MusicError;
+   ok: Release;
+ };
+type UpdateProductResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          InternalError: text;
+          Unauthorized: text;
+        };
+   ok: Product;
  };
 type UpdateProductInput = 
  record {
@@ -94,6 +143,15 @@ type UpdateProductInput =
    title: text;
    variants: vec VariantInput;
  };
+type UpdateInventoryResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          NotFoundError: text;
+          Unauthorized: text;
+        };
+   ok: InventoryItem;
+ };
 type UpdateInventoryRequest = 
  record {
    lowStockThreshold: opt nat32;
@@ -101,10 +159,20 @@ type UpdateInventoryRequest =
    stockDelta: int32;
    variantId: VariantId;
  };
+type UnassignRoleResult = 
+ variant {
+   err: Error;
+   ok;
+ };
 type TransformArgs = 
  record {
    context: blob;
    response: HttpRequestResult;
+ };
+type TransferFundsToMainResult = 
+ variant {
+   err: vec TranferFundsToMainError;
+   ok;
  };
 type TranferFundsToMainError = 
  variant {
@@ -120,6 +188,11 @@ type TranferFundsToMainError =
                     token: text;
                   };
    Unauthorized: text;
+ };
+type TrackPage = 
+ record {
+   items: vec Track;
+   next: opt TrackId;
  };
 type TrackInput = 
  record {
@@ -330,15 +403,10 @@ type StockAlert =
                 sku: text;
               };
  };
-type ShopUpdatedEventData = 
+type Standard = 
  record {
-   bannerImageUrl: opt text;
-   description: text;
-   locationPublic: bool;
-   logoUrl: text;
    name: text;
-   physicalLocation: opt ShopLocation;
-   presentation: opt Presentation;
+   url: text;
  };
 type ShopTheme = 
  record {
@@ -372,20 +440,26 @@ type ShopLocation =
    FullAddress: Address;
    PostalCode: text;
  };
-type ShopDetailsUpdatedEventListener = func (event:
-                                        ShopDetailsUpdatedEvent) -> ();
-type ShopDetailsUpdatedEvent = record {data: ShopUpdatedEventData;};
+type ShopDetails = 
+ record {
+   bannerImageUrl: opt text;
+   description: text;
+   logoUrl: opt text;
+   name: text;
+   physicalLocation: opt ShopLocation;
+   showPhysicalLocation: bool;
+ };
 type Shop = 
  service {
    /// Whether buyers can pay by card (in USD, through Stripe Checkout). Anyone may ask.
    acceptsCardPayments: () -> (bool) query;
    /// Archives the product and every variant (`#Archived`) and notifies product-deleted listeners. Owner or Admin.
-   archiveProduct: (id: ProductId) -> (Result_6);
+   archiveProduct: (id: ProductId) -> (ArchiveProductResult);
    /// Needs `Team.AssignRoles` and every permission in the role.
-   assignRole: ("principal": principal, id: RoleId) -> (Result_4);
+   assignRole: ("principal": principal, id: RoleId) -> (AssignRoleResult);
    /// Cancels `orderId` when still unpaid (`#created` or `#awaitingPayment`); rejects terminal or paid states.
    /// Only the order's buyer, or someone with `Orders.Cancel`, may cancel it.
-   cancelOrder: (orderId: OrderId) -> (Result_58);
+   cancelOrder: (orderId: OrderId) -> (CancelOrderResult);
    /// Reads the order's payment ledger (ICP or ckUSDC) once for its invoice account; if the balance
    /// covers the total, marks the order paid (BRE-20). Only the order's buyer, an Owner or an Admin may
    /// call it; anyone else is rejected before any ledger call. Each order's account is read at most once
@@ -394,38 +468,24 @@ type Shop =
    /// on its own timer, so this only makes that happen sooner.
    /// A full payment is honored until the order is cancelled, even after `expiresAt`. An unpaid order past
    /// `expiresAt` is expired on the spot. Paid orders return `#ok` again; cancelled orders are rejected.
-   checkPayment: (orderId: OrderId) -> (Result_56);
-   /// Same as `checkPayment`, kept for callers built before ckUSDC orders: it checks an order paid in
-   /// either token.
-   checkPaymentICP: (orderId: OrderId) -> (Result_56);
+   checkPayment: (orderId: OrderId) -> (CheckPaymentResult);
    /// Builds an order for `caller` from line items and `paymentCurrency`, resolving unit prices (USD→ICP via XRC,
    /// USD→USDC one to one, when the catalog has no price in that currency). USDC orders are paid in ckUSDC and
    /// stored with its 6 decimals. Registers a per-order ledger subaccount when the order is stored. Rejects the
    /// anonymous principal. `shippingAddress` is required, and checked, only when a line item is a `#Physical`
    /// product (any country, as an ISO 3166-1 alpha-2 code); a digital or service order stores no address (BRE-23).
    /// Rejects a buyer who already holds `OrderAccess.MAX_UNPAID_ORDERS_PER_BUYER` orders awaiting payment (BRE-111).
-   createOrder: (input:
-    record {
-      items:
-       vec
-        record {
-          productId: ProductId;
-          quantity: nat32;
-          title: text;
-          variantId: VariantId;
-        };
-      paymentCurrency: Currency;
-      shippingAddress: opt ShippingAddress;
-    }) -> (Result_55);
+   createOrder: (input: CreateOrderInput) -> (CreateOrderResult);
    /// Creates a product from `input`, assigns IDs and inventory rows, and rejects an SKU listed twice or already used. Owner or Admin.
    /// If any variant is `#Active`, the product becomes `#Active` and subscribers are notified.
-   createProduct: (input: CreateProductInput) -> (Result_6);
+   createProduct: (input: CreateProductInput) -> (CreateProductResult);
    /// Adds a release listing existing tracks in order. It may start with none while the artist
    /// uploads them: it's listed, and can be sold, once it has one. Needs `Music.Edit` and a signed-in
    /// caller.
-   createRelease: (input: ReleaseInput) -> (Result_5);
+   createRelease: (input: ReleaseInput) -> (CreateReleaseResult);
    /// Needs `Team.EditRoles` and every permission in the role.
-   createRole: (name: text, permissions: vec PermissionId) -> (Result_53);
+   createRole: (name: text, permissions: vec PermissionId) ->
+    (CreateRoleResult);
    /// The buyer of card order `orderId` gets a Stripe Checkout page to pay it on. The first call
    /// creates the session (expiring in about 31 minutes, when the order expires too) and records it
    /// on the order; later calls return the same page. `successUrl` and `cancelUrl` are where Stripe
@@ -433,24 +493,25 @@ type Shop =
    /// replaces `{CHECKOUT_SESSION_ID}` in them. Payment is confirmed by `checkPayment`, or by the
    /// expiry sweep when the session ends.
    createStripeCheckout: (orderId: OrderId, successUrl: text, cancelUrl:
-    text) -> (Result_52);
+    text) -> (CreateStripeCheckoutResult);
    /// Adds a track. Needs `Music.Edit` and a signed-in caller. Every track needs an MP3 file
    /// (`#mp3_320`); files are private vault keys, the preview a public one.
-   createTrack: (input: TrackInput) -> (Result_1);
+   createTrack: (input: TrackInput) -> (CreateTrackResult);
    /// Permanently removes the product, variants, and inventory; order history keeps line snapshots.
    /// Refuses a product with a variant a buyer gets a release through, paid or awaiting payment: archive it instead (BRE-192).
-   deleteProduct: (id: ProductId) -> (Result_12);
+   deleteProduct: (id: ProductId) -> (DeleteProductResult);
    /// Deletes a release that never sold (`#ReleaseSold`: archive it instead) and no variant sells
    /// (`#InUse`). Needs `Music.Edit` and a signed-in caller.
-   deleteRelease: (id: ReleaseId) -> (Result_9);
+   deleteRelease: (id: ReleaseId) -> (DeleteReleaseResult);
    /// Deletes the role and takes it from its members. Needs `Team.EditRoles` and every permission in the role.
-   deleteRole: (id: RoleId) -> (Result_4);
+   deleteRole: (id: RoleId) -> (DeleteRoleResult);
    /// Deletes a track that no release lists (`#InUse` otherwise). Needs `Music.Edit` and a signed-in
    /// caller. Its vault files stay until deleted there.
-   deleteTrack: (id: TrackId) -> (Result_9);
+   deleteTrack: (id: TrackId) -> (DeleteTrackResult);
    /// Throws away unpublished changes: the draft goes back to the published layout. Needs
    /// `Storefront.Edit`, a signed-in caller and the current revision. Returns the new revision.
-   discardStorefrontDraft: (expectedRevision: nat) -> (Result_50);
+   discardStorefrontDraft: (expectedRevision: nat) ->
+    (DiscardStorefrontDraftResult);
    /// Owner or Admin: low-stock alerts derived from inventory thresholds (one alert per qualifying
    /// inventory row). Other callers get `[]` (BRE-105). Superseded by `getDashboard`'s `stock`.
    getAlerts: () -> (vec Alert) query;
@@ -464,7 +525,7 @@ type Shop =
    getCyclesBalance: () -> (nat) query;
    /// Owner or Admin: everything the admin dashboard shows, in one call (BRE-146). See
    /// `Dashboard.Dashboard` for each field. Reads every order, like `listOrders`.
-   getDashboard: () -> (Result_49) query;
+   getDashboard: () -> (GetDashboardResult) query;
    /// Owner or Admin: the configured private media key for a variant, or `null` if the default path
    /// convention applies. Other callers always get `null` (BRE-105).
    getDigitalAssetKey: (productId: ProductId, variantId: VariantId) ->
@@ -476,11 +537,12 @@ type Shop =
     (FetchExchangeRateResponse);
    /// Owner or Admin: one row per inventory entry with variant/product labels, available qty, and stock
    /// status, a page at a time in variant ID order. Other callers get an empty page (BRE-105).
-   getInventory: (after: opt VariantId, limit: opt nat) -> (Page_9) query;
+   getInventory: (after: opt VariantId, limit: opt nat) ->
+    (InventoryPage) query;
    /// This canister's recent log entries, newest first (at most `limit`, capped at
    /// `Logger.MAX_LOGS`). Whether they survive an upgrade depends on the canister: shop keeps its
    /// log in stable state, core's is transient and an upgrade clears it. Authorized callers only.
-   getLogs: (limit: opt nat) -> (Result_48) query;
+   getLogs: (limit: opt nat) -> (GetLogsResult) query;
    /// Returns the configured media canister principal, if set, to any signed-in caller. It isn't secret:
    /// buyers build `requestDigitalDelivery`'s download link from it and public assets are served from it.
    /// Private files stay behind the HMAC ticket the vault checks. Core reads it for `linkShopVault`.
@@ -491,22 +553,17 @@ type Shop =
    /// Order `orderId` for its buyer, `Orders.View`, controllers (core, for the shops it hosts) or
    /// Marketplace. Core reads the orders it missed `OrderUpdated` notifications for, after finding
    /// them in `listOrderEvents` (BRE-203), so the same callers may read both.
-   getMyOrder: (orderId: OrderId) -> (Result_47) query;
+   getMyOrder: (orderId: OrderId) -> (GetMyOrderResult) query;
    /// The caller's own roles and effective permissions. Needs no permission: it shows only the caller's own.
    getMyPermissions: () -> (MyPermissions) query;
    /// Order `orderId`'s history, oldest first (BRE-133), for its buyer or an Owner or Admin. Events
    /// name who acted only by role (`#buyer`, `#merchant`, `#automatic`), never by principal.
-   getOrderHistory: (orderId: OrderId) -> (Result_46) query;
+   getOrderHistory: (orderId: OrderId) -> (GetOrderHistoryResult) query;
    /// ICRC-1 account (`owner` + `subaccount`) for paying order `orderId`, and the ledger token it is
    /// paid in ("ICP" or "ckUSDC"), for use with that ledger's `icrc1_transfer` (BRE-20). Errors if the
    /// order is missing or its currency has no ledger. The account is the same on both ledgers.
-   getOrderPaymentAccount: (orderId: OrderId) -> (Result_45) query;
-   /// ICRC-1 account (`owner` + `subaccount`) for paying order `orderId` in ICP, for use with `icrc1_transfer`;
-   /// errors if the order is missing or not ICP. Same destination as `getOrderPaymentAddressICP`.
-   getOrderPaymentAccountICP: (orderId: OrderId) -> (Result_44) query;
-   /// Hex-encoded ledger account identifier for paying order `orderId` in ICP; errors if the order is missing or not ICP.
-   /// Only the ICP ledger takes these legacy account IDs; use `getOrderPaymentAccount` for ckUSDC.
-   getOrderPaymentAddressICP: (orderId: OrderId) -> (Result_43) query;
+   getOrderPaymentAccount: (orderId: OrderId) ->
+    (GetOrderPaymentAccountResult) query;
    /// The permissions roles can be made of, with what each includes. Public: it's the same for every caller.
    getPermissionCatalog: () -> (vec PermissionDef) query;
    /// Returns the product `id` with per-variant stock and stock status, or `null` if missing.
@@ -515,22 +572,14 @@ type Shop =
     (opt ProductAttributeConfig) query;
    /// Product records (catalog view without merged inventory fields), each variant with the release it
    /// sells, a page at a time in ID order (see `lib/Pagination`: pass `next` back as `after`).
-   getProducts: (after: opt ProductId, limit: opt nat) -> (Page_8) query;
+   getProducts: (after: opt ProductId, limit: opt nat) -> (ProductPage) query;
    /// Release `id` with its tracks, archived or not, or null. No caller check: past buyers see what
    /// they bought, and it holds no private file keys.
    getPublicRelease: (id: ReleaseId) -> (opt PublicRelease) query;
    /// The marketplaces the Owner recognized. Public: a shop's marketplaces are no secret.
    getRecognizedMarketplaces: () -> (vec RecognizedMarketplace) query;
    /// Storefront-facing name, description, media URLs, and location visibility filtered by caller role.
-   getShopDetails: () ->
-    (record {
-       bannerImageUrl: opt text;
-       description: text;
-       logoUrl: opt text;
-       name: text;
-       physicalLocation: opt ShopLocation;
-       showPhysicalLocation: bool;
-     }) query;
+   getShopDetails: () -> (ShopDetails) query;
    /// The presentation, artist preset and artist profile, each optional so an older client gets null
    /// for a value it can't decode. No caller check: it's how the public shop page looks.
    getShopPresentation: () -> (PresentationView) query;
@@ -554,7 +603,7 @@ type Shop =
    getStorefront: () -> (opt PublishedLayoutView) query;
    /// The draft layout and its revision, for the editor. Needs `Storefront.Edit`, so unpublished pages
    /// stay private.
-   getStorefrontEditor: () -> (Result_42) query;
+   getStorefrontEditor: () -> (GetStorefrontEditorResult) query;
    /// Owner or Admin: the mode and last four characters of the Stripe key, or null when none is
    /// set. Null for everyone else.
    getStripeKeyStatus: () -> (opt StripeKeyStatus) query;
@@ -562,41 +611,50 @@ type Shop =
    getTrackLyrics: (id: TrackId) -> (opt text) query;
    /// Owner or Admin: the main account's balance and the ledger fee for each token, as `withdrawFunds`
    /// sees them. An update call, since it reads both ledgers; refused callers get no ledger calls.
-   getWithdrawableBalances: () -> (Result_41);
+   getWithdrawableBalances: () -> (GetWithdrawableBalancesResult);
    /// Lets `principal` (core) subscribe to the shop's events and see a private location. Owner only.
-   grantMarketplaceAccess: ("principal": principal) -> (Result_3);
+   grantMarketplaceAccess: ("principal": principal) ->
+    (GrantMarketplaceAccessResult);
+   /// The standards this canister implements: ICRC-10 and the Breeze standards (`BRZ-*`) whose
+   /// methods it has. Fixed for a given wasm version, so clients may cache it per version. No caller
+   /// check: it is the same for everyone.
+   icrc10_supported_standards: () -> (vec Standard) query;
    /// Whether release `id` has sold, so it can't lose a track or be deleted. Needs `Music.Edit`.
-   isReleaseSold: (id: ReleaseId) -> (Result_39) query;
+   isReleaseSold: (id: ReleaseId) -> (IsReleaseSoldResult) query;
    /// `Funds.View`: top-ups that moved ICP, newest first, before id `after`. Empty for anyone else.
-   listAutoTopUps: (after: opt nat, limit: opt nat) -> (Page_7) query;
+   listAutoTopUps: (after: opt nat, limit: opt nat) -> (AutoTopUpPage) query;
    /// Lists each event's subscribers. Owner or Admin.
-   listEventSubscribers: () -> (Result_38) query;
+   listEventSubscribers: () -> (ListEventSubscribersResult) query;
    /// Members (principals with at least one role) in principal order. Needs `Team.View`.
-   listMembers: (after: opt principal, limit: opt nat) -> (Result_37) query;
+   listMembers: (after: opt principal, limit: opt nat) ->
+    (ListMembersResult) query;
    /// Orders placed by `caller`, newest first, a page at a time. Empty for the anonymous principal.
-   listMyOrders: (after: opt OrderId, limit: opt nat) -> (Page_4) query;
+   listMyOrders: (after: opt OrderId, limit: opt nat) -> (OrderPage) query;
    /// Every order's history across the shop, oldest first, after sequence number `after` (see
    /// `lib/Pagination`). A subscriber that missed `OrderUpdated` notifications pages from the last
    /// `seq` it applied. Controllers (core, for the shops it hosts), Marketplace and `Orders.View`
    /// only: events reveal what was ordered when. Other callers get an empty page.
-   listOrderEvents: (after: opt nat, limit: opt nat) -> (Page_5) query;
+   listOrderEvents: (after: opt nat, limit: opt nat) ->
+    (OrderEventPage) query;
    /// Owner or Admin: every stored order, newest first, a page at a time (see `lib/Pagination`:
    /// pass `next` back as `after`). Other callers get an empty page.
-   listOrders: (after: opt OrderId, limit: opt nat) -> (Page_4) query;
+   listOrders: (after: opt OrderId, limit: opt nat) -> (OrderPage) query;
    /// A page of active releases that have a track, without their tracks (`getPublicRelease` has
    /// them), in ID order. No caller check: it's the storefront's catalog, and holds no private file
    /// keys.
    listPublicReleases: (after: opt ReleaseId, limit: opt nat) ->
-    (Page_3) query;
+    (PublicReleasePage) query;
    /// A page of every release, archived ones included, for the editor. Needs `Music.Edit`.
-   listReleases: (after: opt ReleaseId, limit: opt nat) -> (Result_36) query;
+   listReleases: (after: opt ReleaseId, limit: opt nat) ->
+    (ListReleasesResult) query;
    /// Roles in ID order. Needs `Team.View`.
-   listRoles: (after: opt RoleId, limit: opt nat) -> (Result_35) query;
+   listRoles: (after: opt RoleId, limit: opt nat) -> (ListRolesResult) query;
    /// A page of every track, with private file keys and lyrics, for the editor: at most
    /// `Music.Limits.MAX_TRACKS_PAGE` tracks. Needs `Music.Edit`.
-   listTracks: (after: opt TrackId, limit: opt nat) -> (Result_34) query;
+   listTracks: (after: opt TrackId, limit: opt nat) ->
+    (ListTracksResult) query;
    /// Owner or Admin: main canister ledger account plus tracked subaccounts with live `icrc1_balance_of` balances.
-   listWalletAccounts: () -> (vec Account) query;
+   listWalletAccounts: () -> (vec WalletAccount) query;
    /// `Funds.View`: the saved withdrawal addresses, oldest first. Empty for anyone else, since
    /// they're the merchant's own accounts.
    listWithdrawalAddresses: () -> (vec WithdrawalAddress) query;
@@ -604,35 +662,37 @@ type Shop =
    /// (`#inPerson` when null), then the order becomes `#fulfilled`. Allowed from `#paid`, or from
    /// `#partiallyFulfilled` (some digital lines already downloaded). Needs `Orders.Fulfill`.
    markOrderFulfilled: (orderId: OrderId, method: opt DeliveryMethod) ->
-    (Result_33);
+    (MarkOrderFulfilledResult);
    /// Publishes the draft: buyers see it from now on. Needs `Storefront.Edit`, a signed-in caller and the
    /// current revision.
-   publishStorefront: (expectedRevision: nat) -> (Result_32);
+   publishStorefront: (expectedRevision: nat) -> (PublishStorefrontResult);
    /// Returns funds sent to a cancelled order's payment account (a late or partial payment), minus the
    /// ledger fee, on every supported ledger. The buyer may name the destination account (default: the
    /// buyer's own account). An Owner or Admin may trigger it, but the funds always go to the buyer.
    reclaimOrderPayment: (orderId: OrderId, to: opt RefundDestination) ->
-    (Result_31);
+    (ReclaimOrderPaymentResult);
    /// Recognizes the marketplace whose core (backend) canister is `backendCanisterId`: asks it for
    /// its frontend canister and name, records them, and grants it Marketplace access. Owner only.
    /// Recognizing it again refreshes the details.
-   recognizeMarketplace: (backendCanisterId: principal) -> (Result_30);
+   recognizeMarketplace: (backendCanisterId: principal) ->
+    (RecognizeMarketplaceResult);
    /// Removes `principal`'s subscription to `event`; returns whether it had one. Owner or Admin.
    removeEventSubscriber: (event: EventKind, "principal": principal) ->
-    (Result_29);
+    (RemoveEventSubscriberResult);
    /// Owner only. Forgets the Stripe key and turns card payments off. Orders already sent to
    /// Stripe Checkout can't be confirmed afterwards, and expire unpaid.
-   removeStripeKey: () -> (Result_3);
+   removeStripeKey: () -> (RemoveStripeKeyResult);
    /// Removes an account from the tracked set. Allowed only when the account balance is 0 and caller is the shop owner.
-   removeWalletAccount: (accountId: text) -> (Result_27);
+   removeWalletAccount: (accountId: text) -> (RemoveWalletAccountResult);
    /// Owner only: removes `to` from the saved withdrawal addresses.
-   removeWithdrawalAddress: (to: Destination) -> (Result_26);
+   removeWithdrawalAddress: (to: Destination) ->
+    (RemoveWithdrawalAddressResult);
    /// Mints a short-lived HMAC delivery ticket for a paid digital line item. Caller must be the order buyer.
    /// The first ticket for a line records it as delivered, which can fulfil the order (BRE-133).
    /// The download link is `<vault URL><mediaKey>?token=<token>`, built by the client: the shop
    /// doesn't know which network's gateway serves its vault (BRE-140).
    requestDigitalDelivery: (orderId: OrderId, lineIndex: nat, ttlSeconds:
-    opt nat) -> (Result_25);
+    opt nat) -> (RequestDigitalDeliveryResult);
    /// Tickets for every file of the release order line `lineIndex` sells, in `format`, in track
    /// order (BRE-185). Only the order's buyer, once it is paid. The files are read from the release
    /// as it is now, so tracks added and files replaced since the sale are included; a track with no
@@ -641,87 +701,91 @@ type Shop =
    /// first call for a line records it as delivered, as `requestDigitalDelivery` does. Signing is
    /// bounded by the release's track cap (`ReleaseDelivery.MAX_FILES`) and costs one `raw_rand`.
    requestReleaseDelivery: (orderId: OrderId, lineIndex: nat, format:
-    AudioFormat, ttlSeconds: opt nat) -> (Result_24);
+    AudioFormat, ttlSeconds: opt nat) -> (RequestReleaseDeliveryResult);
    /// Takes Marketplace access from `principal`, and forgets it as a recognized marketplace. Owner only.
-   revokeMarketplaceAccess: ("principal": principal) -> (Result_3);
+   revokeMarketplaceAccess: ("principal": principal) ->
+    (RevokeMarketplaceAccessResult);
    /// Replaces the HMAC secret that signs delivery tickets with a fresh random one and pushes it to
    /// the media canister. Outstanding tickets stop working. Owner only.
-   rotateHmacSecretKey: () -> (Result_22);
+   rotateHmacSecretKey: () -> (RotateHmacSecretKeyResult);
    /// Owner only: runs auto top-up now instead of waiting for the hourly check. With auto top-up
    /// off it only asks the CMC about top-ups still waiting on it.
-   runAutoTopUp: () -> (Result_21);
+   runAutoTopUp: () -> (RunAutoTopUpResult);
    /// Saves the draft layout and returns the new revision. Needs `Storefront.Edit`, a signed-in caller
    /// and the revision the editor last saw (`#RevisionConflict` otherwise). Every limit is checked and
    /// the theme must pass WCAG AA before anything is stored.
    saveStorefrontDraft: (layout: LayoutInput, expectedRevision: nat) ->
-    (Result_20);
+    (SaveStorefrontDraftResult);
    /// Owner only: saves `to` with `name`, or renames it if it's already saved. At most
    /// `WithdrawalAddresses.MAX_ADDRESSES`, each name at most `MAX_NAME_CHARS` characters.
    /// `withdrawFunds` doesn't require a saved address.
-   saveWithdrawalAddress: (to: Destination, name: text) -> (Result_19);
+   saveWithdrawalAddress: (to: Destination, name: text) ->
+    (SaveWithdrawalAddressResult);
    /// Replaces the artist profile, or with null removes it. Needs `Storefront.Edit` and a signed-in
    /// caller. Every length and count is checked before anything is stored (`#Invalid` lists each
    /// problem).
-   setArtistProfile: (artistProfile: opt ArtistProfile) -> (Result_18);
+   setArtistProfile: (artistProfile: opt ArtistProfile) ->
+    (SetArtistProfileResult);
    /// Owner only: turns auto top-up on with `settings`, or off with null. When on, the shop
    /// converts ICP from its main account into cycles for itself or its vault whenever either is
    /// under `thresholdCycles`, `topUpE8s` at a time, at most `maxE8sPer30Days` in any 30 days.
-   setAutoTopUp: (settings: opt TopUpSettings) -> (Result_17);
+   setAutoTopUp: (settings: opt TopUpSettings) -> (SetAutoTopUpResult);
    /// Stores the private media object key for a digital product variant. Owner or Admin.
    setDigitalAssetKey: (productId: ProductId, variantId: VariantId, mediaKey:
-    text) -> (Result_15);
+    text) -> (SetDigitalAssetKeyResult);
    /// Sets the HMAC secret used to mint delivery tickets, and a version number recorded with it;
    /// propagates the key to the media canister when configured. Owner only. Prefer
    /// `rotateHmacSecretKey`, which draws the key from `raw_rand`.
-   setHmacSecretKey: (version: nat8, key: blob) -> (Result_15);
+   setHmacSecretKey: (version: nat8, key: blob) -> (SetHmacSecretKeyResult);
    /// Sets the media canister (asset) canister principal used for shop uploads and URLs. Owner only.
-   setMediaCanisterId: (canisterId: principal) -> (Result_3);
+   setMediaCanisterId: (canisterId: principal) -> (SetMediaCanisterIdResult);
    /// Hands shop ownership to `principal`; the caller stops being Owner. Only the Owner may call.
-   setOwner: ("principal": principal) -> (Result_3);
+   setOwner: ("principal": principal) -> (SetOwnerResult);
    setProductAttributeConfig: (productId: ProductId, config:
-    ProductAttributeConfig) -> (Result_12);
+    ProductAttributeConfig) -> (SetProductAttributeConfigResult);
    /// Archives (`#Archived`) or restores (`#Active`) a release. Archived releases leave the public list
    /// but past buyers keep them. Needs `Music.Edit` and a signed-in caller.
-   setReleaseStatus: (id: ReleaseId, status: MusicStatus) -> (Result_5);
+   setReleaseStatus: (id: ReleaseId, status: MusicStatus) ->
+    (SetReleaseStatusResult);
    /// Shows the shop as a storefront or an artist page, and sets the artist preset unless it's null.
    /// Needs `Storefront.Edit` and a signed-in caller. Tells subscribers (core) when the presentation
    /// changed, with a `ShopDetailsUpdated` event.
    setShopPresentation: (mode: Presentation, artistPreset:
-    opt ArtistPreset) -> (Result_11);
+    opt ArtistPreset) -> (SetShopPresentationResult);
    /// Owner only. Checks `key` is a restricted key (`rk_…`) that can read Checkout Sessions, by
    /// listing one session, then stores it, replacing any earlier key. Secret keys are refused:
    /// shop state is readable by node operators, so the key is restricted to limit what a leak
    /// could do. Give the restricted key write access to Checkout Sessions and nothing else.
-   setStripeKey: (key: text) -> (Result_10);
+   setStripeKey: (key: text) -> (SetStripeKeyResult);
    /// Archives (`#Archived`) or restores (`#Active`) a track. Needs `Music.Edit` and a signed-in caller.
-   setTrackStatus: (id: TrackId, status: MusicStatus) -> (Result_1);
+   setTrackStatus: (id: TrackId, status: MusicStatus) ->
+    (SetTrackStatusResult);
    /// Sets the release variant `variantId` sells, or with null goes back to its single media key.
    /// The release must exist, be active and have a track. A variant that has sold can't move off its release
    /// (`#ReleaseSold`): its buyers would lose it. Linking a sold variant marks the release sold. Needs
    /// `Music.Edit` and a signed-in caller.
    setVariantDeliverable: (variantId: VariantId, deliverable:
-    opt Deliverable) -> (Result_9);
+    opt Deliverable) -> (SetVariantDeliverableResult);
    /// The element types (and their settings versions, with `"section"`'s) this shop accepts. The
    /// editor offers only these. No caller check: it describes the wasm, not the shop's data.
    storefrontElementTypes: () -> (vec ElementType) query;
    /// The outcall transform for Stripe replies (`Stripe.transform`): pure, so anyone may call it.
    stripeTransform: (args: TransformArgs) -> (HttpRequestResult) query;
-   /// Registers `caller` as a subscriber for order create/update events, which carry the buyer
-   /// and the order contents.
-   subscribeToOrderUpdated: (listener: OrderUpdatedEventListener) -> ();
-   /// Registers `caller` as a subscriber for product delete/archive notifications.
-   subscribeToProductDeleted: (listener: ProductDeletedEventListener) -> ();
-   /// Registers `caller` as a subscriber for active product create/update events.
-   subscribeToProductUpdated: (listener: ProductUpdatedEventListener) -> ();
-   /// Registers `caller` as a subscriber for shop metadata and location change events.
-   subscribeToShopDetailsUpdated: (listener:
-    ShopDetailsUpdatedEventListener) -> ();
+   /// Subscribes `caller` to order create/update events, which carry the buyer and the order
+   /// contents, sent to its `onOrderUpdated`.
+   subscribeToOrderUpdated: () -> ();
+   /// Subscribes `caller` to product delete/archive notifications, sent to its `onProductDeleted`.
+   subscribeToProductDeleted: () -> ();
+   /// Subscribes `caller` to active product create/update events, sent to its `onProductUpdated`.
+   subscribeToProductUpdated: () -> ();
+   /// Subscribes `caller` to shop metadata and location change events, sent to its `onShopDetailsUpdated`.
+   subscribeToShopDetailsUpdated: () -> ();
    /// Transfers all funds from the account identified by accountId to the store's main account. Callable only by the shop owner.
    /// An order's payment subaccount can be swept only once the order is paid: before that the funds are the
    /// buyer's payment in progress, and after a cancellation they are the buyer's to reclaim (`#InvalidStatus`).
-   transferFundsToMain: (accountId: text) -> (Result_8);
+   transferFundsToMain: (accountId: text) -> (TransferFundsToMainResult);
    /// Needs `Team.AssignRoles` and every permission in the role.
-   unassignRole: ("principal": principal, id: RoleId) -> (Result_4);
+   unassignRole: ("principal": principal, id: RoleId) -> (UnassignRoleResult);
    /// Removes the caller's own subscription, so it needs no role.
    unsubscribeFromOrderUpdated: () -> ();
    /// Removes the caller's own subscription, so it needs no role.
@@ -731,20 +795,22 @@ type Shop =
    /// Removes the caller's own subscription, so it needs no role.
    unsubscribeFromShopDetailsUpdated: () -> ();
    /// Applies `stockDelta` and `reservedDelta` to `input.variantId`, optionally updates low-stock threshold. Owner or Admin.
-   updateInventory: (input: UpdateInventoryRequest) -> (Result_7);
+   updateInventory: (input: UpdateInventoryRequest) ->
+    (UpdateInventoryResult);
    /// Updates product `input.id` and its variants, matched by SKU: new SKUs create new variant IDs and inventory,
    /// and variants left out are removed. Rejects an SKU listed twice or used by another product, and
    /// leaving out (or renaming the SKU of) a variant a buyer gets a release through, paid or awaiting payment: archive it
    /// instead (BRE-192). Owner or Admin.
    /// Active products trigger a product-updated notification.
-   updateProduct: (input: UpdateProductInput) -> (Result_6);
+   updateProduct: (input: UpdateProductInput) -> (UpdateProductResult);
    /// Replaces a release's details and track list. Once it has sold, every track must stay
    /// (`#ReleaseSold`); reordering and adding are fine. A release a variant sells keeps at least one
    /// track (`#InUse`). Needs `Music.Edit` and a signed-in caller.
-   updateRelease: (id: ReleaseId, input: ReleaseInput) -> (Result_5);
+   updateRelease: (id: ReleaseId, input: ReleaseInput) ->
+    (UpdateReleaseResult);
    /// Needs `Team.EditRoles` and every permission in the role before and after.
    updateRole: (id: RoleId, name: text, permissions: vec PermissionId) ->
-    (Result_4);
+    (UpdateRoleResult);
    /// Patches shop metadata, optional physical location, and public location flag; notifies shop-details subscribers. Owner or Admin.
    updateShopDetails: (input:
     record {
@@ -758,14 +824,14 @@ type Shop =
              PostalCode: text;
            };
       showPhysicalLocation: opt bool;
-    }) -> (Result_3);
+    }) -> (UpdateShopDetailsResult);
    /// Sets the storefront theme, or with null goes back to the marketplace's look. Needs
    /// `Storefront.Edit` and a signed-in caller. Rejects (`#ContrastTooLow`, naming each pairing) a theme
    /// whose colors don't meet WCAG AA everywhere the storefront and checkout use them.
-   updateShopTheme: (theme: opt ShopTheme) -> (Result_2);
+   updateShopTheme: (theme: opt ShopTheme) -> (UpdateShopThemeResult);
    /// Replaces a track's details and files; buyers of releases listing it get the new files. Needs
    /// `Music.Edit` and a signed-in caller.
-   updateTrack: (id: TrackId, input: TrackInput) -> (Result_1);
+   updateTrack: (id: TrackId, input: TrackInput) -> (UpdateTrackResult);
    /// Owner only: sends `token` ("ICP" or "ckUSDC") from the shop's main account to `to`, an ICRC-1
    /// account outside this shop. `amount` is in the token's smallest unit; null sends everything the
    /// main account holds minus the ledger fee, read from the ledger at call time. The fee is paid on top.
@@ -774,7 +840,7 @@ type Shop =
    /// through, the ledger reports a duplicate and this returns that transfer's block index instead of
    /// sending twice (BRE-76, BRE-70). Returns the block index and the amount sent.
    withdrawFunds: (token: Token, to: Destination, amount: opt nat,
-    createdAtTime: opt nat64) -> (Result);
+    createdAtTime: opt nat64) -> (WithdrawFundsResult);
  };
 type ShippingAddress = 
  record {
@@ -787,11 +853,85 @@ type ShippingAddress =
    postalCode: text;
    region: text;
  };
+type SetVariantDeliverableResult = 
+ variant {
+   err: MusicError;
+   ok;
+ };
+type SetTrackStatusResult = 
+ variant {
+   err: MusicError;
+   ok: Track;
+ };
+type SetStripeKeyResult = 
+ variant {
+   err: variant {
+          Busy: text;
+          InvalidKey: text;
+          Unauthorized: text;
+        };
+   ok: StripeKeyStatus;
+ };
+type SetShopPresentationResult = 
+ variant {
+   err: SetPresentationError;
+   ok;
+ };
+type SetReleaseStatusResult = 
+ variant {
+   err: MusicError;
+   ok: Release;
+ };
+type SetProductAttributeConfigResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          InternalError: text;
+          Unauthorized: text;
+        };
+   ok;
+ };
 type SetPresentationError = variant {Unauthorized: text;};
+type SetOwnerResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok;
+ };
+type SetMediaCanisterIdResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok;
+ };
+type SetHmacSecretKeyResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          Unauthorized: text;
+        };
+   ok;
+ };
+type SetDigitalAssetKeyResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          Unauthorized: text;
+        };
+   ok;
+ };
+type SetAutoTopUpResult = 
+ variant {
+   err: SetAutoTopUpError;
+   ok;
+ };
 type SetAutoTopUpError = 
  variant {
    InvalidSettings: text;
    Unauthorized: text;
+ };
+type SetArtistProfileResult = 
+ variant {
+   err: SetArtistProfileError;
+   ok;
  };
 type SetArtistProfileError = 
  variant {
@@ -854,6 +994,16 @@ type Section =
             full;
           };
  };
+type SaveWithdrawalAddressResult = 
+ variant {
+   err: SaveAddressError;
+   ok: WithdrawalAddress;
+ };
+type SaveStorefrontDraftResult = 
+ variant {
+   err: SaveDraftError;
+   ok: nat;
+ };
 type SaveDraftError = 
  variant {
    ContrastTooLow: vec ContrastFailure;
@@ -871,19 +1021,37 @@ type SaveAddressError =
 type Sales = 
  record {
    orders: nat32;
-   revenue: vec Money__1;
+   revenue: vec Money;
  };
 type SKU = text;
+type RunAutoTopUpResult = 
+ variant {
+   err: RunAutoTopUpError;
+   ok: TopUpRun;
+ };
 type RunAutoTopUpError = 
  variant {
    Busy;
    Unauthorized: text;
+ };
+type RotateHmacSecretKeyResult = 
+ variant {
+   err: variant {
+          Failed: text;
+          Unauthorized: text;
+        };
+   ok;
  };
 type RoleView = 
  record {
    id: RoleId;
    name: text;
    permissions: vec PermissionId;
+ };
+type RolePage = 
+ record {
+   items: vec RoleView;
+   next: opt RoleId;
  };
 type RoleId = nat;
 type RichTextNode = 
@@ -892,220 +1060,27 @@ type RichTextNode =
    heading: text;
    paragraph: vec TextSpan;
  };
-type Result_9 = 
- variant {
-   err: MusicError;
-   ok;
- };
-type Result_8 = 
- variant {
-   err: vec TranferFundsToMainError;
-   ok;
- };
-type Result_7 = 
- variant {
-   err: variant {
-          InputError: text;
-          NotFoundError: text;
-          Unauthorized: text;
-        };
-   ok: InventoryItem;
- };
-type Result_6 = 
- variant {
-   err: variant {
-          InputError: text;
-          InternalError: text;
-          Unauthorized: text;
-        };
-   ok: Product;
- };
-type Result_58 = 
- variant {
-   err: variant {
-          InputError: text;
-          NotFoundError: text;
-          Unauthorized: text;
-        };
-   ok: Order;
- };
-type Result_56 = 
- variant {
-   err: variant {
-          NotFoundError: text;
-          PaymentFailed: text;
-          Unauthorized: text;
-        };
-   ok;
- };
-type Result_55 = 
- variant {
-   err: variant {InternalError: text;};
-   ok: Order;
- };
-type Result_53 = 
- variant {
-   err: Error;
-   ok: RoleId;
- };
-type Result_52 = 
- variant {
-   err:
-    variant {
-      Busy: text;
-      InputError: text;
-      InvalidStatus: text;
-      NotFoundError: text;
-      PaymentFailed: text;
-      Unauthorized: text;
-    };
-   ok: record {url: text;};
- };
-type Result_50 = 
- variant {
-   err: PublishError;
-   ok: nat;
- };
-type Result_5 = 
- variant {
-   err: MusicError;
-   ok: Release;
- };
-type Result_49 = 
- variant {
-   err: variant {Unauthorized: text;};
-   ok: Dashboard;
- };
-type Result_48 = 
- variant {
-   err: variant {Unauthorized;};
-   ok: vec Log;
- };
-type Result_47 = 
- variant {
-   err: variant {
-          NotFoundError: text;
-          Unauthorized: text;
-        };
-   ok: Order;
- };
-type Result_46 = 
- variant {
-   err: variant {
-          NotFoundError: text;
-          Unauthorized: text;
-        };
-   ok: vec OrderEvent;
- };
-type Result_45 = 
- variant {
-   err: variant {NotFoundError: text;};
-   ok: record {
-         account: Account__1;
-         token: text;
-       };
- };
-type Result_44 = 
- variant {
-   err: variant {NotFoundError: text;};
-   ok: Account__1;
- };
-type Result_43 = 
- variant {
-   err: variant {NotFoundError: text;};
-   ok: text;
- };
-type Result_42 = 
- variant {
-   err: variant {Unauthorized: text;};
-   ok: EditorState;
- };
-type Result_41 = 
- variant {
-   err: variant {Unauthorized: text;};
-   ok: vec record {
-             balance: nat;
-             fee: nat;
-             token: Token;
-           };
- };
-type Result_4 = 
- variant {
-   err: Error;
-   ok;
- };
-type Result_39 = 
- variant {
-   err: MusicError;
-   ok: bool;
- };
-type Result_38 = 
- variant {
-   err: variant {Unauthorized: text;};
-   ok: Subscribers;
- };
-type Result_37 = 
- variant {
-   err: Error;
-   ok: Page_6;
- };
-type Result_36 = 
- variant {
-   err: MusicError;
-   ok: Page_2;
- };
-type Result_35 = 
- variant {
-   err: Error;
-   ok: Page_1;
- };
-type Result_34 = 
- variant {
-   err: MusicError;
-   ok: Page;
- };
-type Result_33 = 
- variant {
-   err: variant {
-          InvalidStatus: text;
-          NotFoundError: text;
-          Unauthorized: text;
-        };
-   ok: Order;
- };
-type Result_32 = 
- variant {
-   err: PublishError;
-   ok;
- };
-type Result_31 = 
- variant {
-   err:
-    variant {
-      InvalidStatus: text;
-      NotFoundError: text;
-      NothingToReclaim: text;
-      TransferError: text;
-      Unauthorized: text;
-    };
-   ok: vec OrderRefund;
- };
-type Result_30 = 
- variant {
-   err: RecognizeError;
-   ok: RecognizedMarketplace;
- };
-type Result_3 = 
+type RevokeMarketplaceAccessResult = 
  variant {
    err: variant {Unauthorized: text;};
    ok;
  };
-type Result_29 = 
+type RequestReleaseDeliveryResult = 
  variant {
-   err: variant {Unauthorized: text;};
-   ok: bool;
+   err: ReleaseDeliveryError;
+   ok: ReleaseDeliveryResponse;
  };
-type Result_27 = 
+type RequestDigitalDeliveryResult = 
+ variant {
+   err: EntitlementError;
+   ok: DigitalDeliveryResponse;
+ };
+type RemoveWithdrawalAddressResult = 
+ variant {
+   err: RemoveError;
+   ok;
+ };
+type RemoveWalletAccountResult = 
  variant {
    err:
     variant {
@@ -1118,102 +1093,15 @@ type Result_27 =
     };
    ok;
  };
-type Result_26 = 
+type RemoveStripeKeyResult = 
  variant {
-   err: RemoveError;
+   err: variant {Unauthorized: text;};
    ok;
  };
-type Result_25 = 
+type RemoveEventSubscriberResult = 
  variant {
-   err: EntitlementError;
-   ok: DigitalDeliveryResponse;
- };
-type Result_24 = 
- variant {
-   err: ReleaseDeliveryError;
-   ok: ReleaseDeliveryResponse;
- };
-type Result_22 = 
- variant {
-   err: variant {
-          Failed: text;
-          Unauthorized: text;
-        };
-   ok;
- };
-type Result_21 = 
- variant {
-   err: RunAutoTopUpError;
-   ok: TopUpRun;
- };
-type Result_20 = 
- variant {
-   err: SaveDraftError;
-   ok: nat;
- };
-type Result_2 = 
- variant {
-   err: UpdateThemeError;
-   ok;
- };
-type Result_19 = 
- variant {
-   err: SaveAddressError;
-   ok: WithdrawalAddress;
- };
-type Result_18 = 
- variant {
-   err: SetArtistProfileError;
-   ok;
- };
-type Result_17 = 
- variant {
-   err: SetAutoTopUpError;
-   ok;
- };
-type Result_15 = 
- variant {
-   err: variant {
-          InputError: text;
-          Unauthorized: text;
-        };
-   ok;
- };
-type Result_12 = 
- variant {
-   err: variant {
-          InputError: text;
-          InternalError: text;
-          Unauthorized: text;
-        };
-   ok;
- };
-type Result_11 = 
- variant {
-   err: SetPresentationError;
-   ok;
- };
-type Result_10 = 
- variant {
-   err: variant {
-          Busy: text;
-          InvalidKey: text;
-          Unauthorized: text;
-        };
-   ok: StripeKeyStatus;
- };
-type Result_1 = 
- variant {
-   err: MusicError;
-   ok: Track;
- };
-type Result = 
- variant {
-   err: WithdrawError;
-   ok: record {
-         amount: nat;
-         blockIndex: nat;
-       };
+   err: variant {Unauthorized: text;};
+   ok: bool;
  };
 type RemoveError = 
  variant {
@@ -1236,6 +1124,11 @@ type ReleaseSort =
  variant {
    manual;
    newest;
+ };
+type ReleasePage = 
+ record {
+   items: vec Release;
+   next: opt ReleaseId;
  };
 type ReleaseKind = 
  variant {
@@ -1307,10 +1200,27 @@ type RecognizedMarketplace =
    recognizedAt: int;
    recognizedBy: principal;
  };
+type RecognizeMarketplaceResult = 
+ variant {
+   err: RecognizeError;
+   ok: RecognizedMarketplace;
+ };
 type RecognizeError = 
  variant {
    MarketplaceUnreachable: text;
    Unauthorized: text;
+ };
+type ReclaimOrderPaymentResult = 
+ variant {
+   err:
+    variant {
+      InvalidStatus: text;
+      NotFoundError: text;
+      NothingToReclaim: text;
+      TransferError: text;
+      Unauthorized: text;
+    };
+   ok: vec OrderRefund;
  };
 type PublishedLayoutView = 
  record {
@@ -1318,6 +1228,11 @@ type PublishedLayoutView =
    theme: opt StorefrontTheme;
    updatedAt: Time;
    vaultId: opt principal;
+ };
+type PublishStorefrontResult = 
+ variant {
+   err: PublishError;
+   ok;
  };
 type PublishError = 
  variant {
@@ -1350,6 +1265,11 @@ type PublicReleaseSummary =
    title: text;
    trackCount: nat;
    upc: opt text;
+ };
+type PublicReleasePage = 
+ record {
+   items: vec PublicReleaseSummary;
+   next: opt ReleaseId;
  };
 type PublicRelease = 
  record {
@@ -1423,29 +1343,6 @@ type ProductVariant =
    sku: SKU;
    status: ProductStatus;
  };
-type ProductUpdatedVariant = 
- record {
-   attributes: vec ProductAttribute;
-   imageUrls: vec text;
-   name: text;
-   priceCatalog: vec Money;
-   release: opt MarketplaceRelease;
-   sku: SKU;
-   status: ProductStatus;
-   variantId: VariantId;
- };
-type ProductUpdatedEventListener = func (event: ProductUpdatedEvent) -> ();
-type ProductUpdatedEventData = 
- record {
-   category: opt text;
-   description: text;
-   productId: ProductId;
-   productType: ProductType;
-   tags: vec text;
-   title: text;
-   variants: vec ProductUpdatedVariant;
- };
-type ProductUpdatedEvent = record {data: ProductUpdatedEventData;};
 type ProductType = 
  variant {
    Digital;
@@ -1473,9 +1370,12 @@ type ProductSort =
    priceHighToLow;
    priceLowToHigh;
  };
+type ProductPage = 
+ record {
+   items: vec CatalogProduct;
+   next: opt ProductId;
+ };
 type ProductId = nat32;
-type ProductDeletedEventListener = func (event: ProductDeletedEvent) -> ();
-type ProductDeletedEvent = record {data: record {productId: ProductId;};};
 type ProductAttributeConfig = 
  vec record {
        text;
@@ -1544,75 +1444,13 @@ type PaymentProvider =
    Manual;
    Stripe;
  };
-type Page_9 = 
- record {
-   items: vec InventoryItem;
-   next: opt VariantId;
- };
-type Page_8 = 
- record {
-   items: vec CatalogProduct;
-   next: opt ProductId;
- };
-type Page_7 = 
- record {
-   items: vec TopUp;
-   next: opt nat;
- };
-type Page_6 = 
- record {
-   items: vec Member;
-   next: opt principal;
- };
-type Page_5 = 
- record {
-   items: vec OrderEvent;
-   next: opt nat;
- };
-type Page_4 = 
- record {
-   items: vec Order;
-   next: opt OrderId;
- };
-type Page_3 = 
- record {
-   items: vec PublicReleaseSummary;
-   next: opt ReleaseId;
- };
-type Page_2 = 
- record {
-   items: vec Release;
-   next: opt ReleaseId;
- };
-type Page_1 = 
- record {
-   items: vec RoleView;
-   next: opt RoleId;
- };
-type Page = 
- record {
-   items: vec Track;
-   next: opt TrackId;
- };
-type OrderUpdatedEventListener = func (event: OrderUpdatedEvent) -> ();
-type OrderUpdatedEventData = 
- record {
-   buyer: principal;
-   createdAt: Time;
-   items: vec LineItemSnapshot;
-   logEvent: opt OrderLogEvent;
-   orderId: OrderId;
-   status: OrderStatus;
-   totals: Totals;
- };
-type OrderUpdatedEvent = record {data: OrderUpdatedEventData;};
 type OrderSummary = 
  record {
    createdAt: int;
    id: nat32;
    itemCount: nat32;
    status: OrderStatus;
-   total: Money__1;
+   total: Money;
  };
 type OrderStatus = 
  variant {
@@ -1631,12 +1469,29 @@ type OrderRefund =
    blockIndex: nat;
    token: text;
  };
-type OrderLogEvent = 
+type OrderPaymentAccount = 
  record {
-   at: int;
-   seq: nat;
+   account: Account;
+   token: text;
+ };
+type OrderPage = 
+ record {
+   items: vec Order;
+   next: opt OrderId;
+ };
+type OrderLineInput = 
+ record {
+   productId: ProductId;
+   quantity: nat32;
+   title: text;
+   variantId: VariantId;
  };
 type OrderId = nat32;
+type OrderEventPage = 
+ record {
+   items: vec OrderEvent;
+   next: opt nat;
+ };
 type OrderEventKind = 
  variant {
    awaitingPayment: record {provider: variant {
@@ -1703,19 +1558,6 @@ type MusicError =
    ReleaseSold: text;
    Unauthorized: text;
  };
-type Money__1 = 
- record {
-   amount: nat64;
-   currency:
-    record {
-      class: variant {
-               Cryptocurrency;
-               FiatCurrency;
-             };
-      symbol: text;
-    };
-   metadata: record {decimals: nat32;};
- };
 type Money = 
  record {
    amount: nat64;
@@ -1727,6 +1569,11 @@ type Mode =
    live;
    test;
  };
+type MemberPage = 
+ record {
+   items: vec Member;
+   next: opt principal;
+ };
 type Member = 
  record {
    "principal": principal;
@@ -1737,6 +1584,15 @@ type MarketplaceRelease =
    artist: text;
    genre: opt text;
    kind: ReleaseKind;
+ };
+type MarkOrderFulfilledResult = 
+ variant {
+   err: variant {
+          InvalidStatus: text;
+          NotFoundError: text;
+          Unauthorized: text;
+        };
+   ok: Order;
  };
 type LogLevel = 
  variant {
@@ -1750,6 +1606,31 @@ type Log =
    level: LogLevel;
    message: text;
    timestamp: Time;
+ };
+type ListTracksResult = 
+ variant {
+   err: MusicError;
+   ok: TrackPage;
+ };
+type ListRolesResult = 
+ variant {
+   err: Error;
+   ok: RolePage;
+ };
+type ListReleasesResult = 
+ variant {
+   err: MusicError;
+   ok: ReleasePage;
+ };
+type ListMembersResult = 
+ variant {
+   err: Error;
+   ok: MemberPage;
+ };
+type ListEventSubscribersResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok: Subscribers;
  };
 type Link = 
  variant {
@@ -1775,6 +1656,16 @@ type LayoutInput =
  record {
    home: vec Section;
    theme: opt StorefrontTheme;
+ };
+type IsReleaseSoldResult = 
+ variant {
+   err: MusicError;
+   ok: bool;
+ };
+type InventoryPage = 
+ record {
+   items: vec InventoryItem;
+   next: opt VariantId;
  };
 type InventoryItem = 
  record {
@@ -1819,6 +1710,56 @@ type HttpHeader =
  record {
    name: text;
    value: text;
+ };
+type GrantMarketplaceAccessResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok;
+ };
+type GetWithdrawableBalancesResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok: vec record {
+             balance: nat;
+             fee: nat;
+             token: Token;
+           };
+ };
+type GetStorefrontEditorResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok: EditorState;
+ };
+type GetOrderPaymentAccountResult = 
+ variant {
+   err: variant {NotFoundError: text;};
+   ok: OrderPaymentAccount;
+ };
+type GetOrderHistoryResult = 
+ variant {
+   err: variant {
+          NotFoundError: text;
+          Unauthorized: text;
+        };
+   ok: vec OrderEvent;
+ };
+type GetMyOrderResult = 
+ variant {
+   err: variant {
+          NotFoundError: text;
+          Unauthorized: text;
+        };
+   ok: Order;
+ };
+type GetLogsResult = 
+ variant {
+   err: variant {Unauthorized;};
+   ok: vec Log;
+ };
+type GetDashboardResult = 
+ variant {
+   err: variant {Unauthorized: text;};
+   ok: Dashboard;
  };
 type Fulfillment = 
  record {
@@ -2019,6 +1960,11 @@ type DraftView =
    updatedAt: Time;
    updatedBy: principal;
  };
+type DiscardStorefrontDraftResult = 
+ variant {
+   err: PublishError;
+   ok: nat;
+ };
 type DigitalDeliveryResponse = 
  record {
    expiresAt: nat64;
@@ -2040,6 +1986,30 @@ type DeliveryMethod =
             };
  };
 type Deliverable = variant {release: ReleaseId;};
+type DeleteTrackResult = 
+ variant {
+   err: MusicError;
+   ok;
+ };
+type DeleteRoleResult = 
+ variant {
+   err: Error;
+   ok;
+ };
+type DeleteReleaseResult = 
+ variant {
+   err: MusicError;
+   ok;
+ };
+type DeleteProductResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          InternalError: text;
+          Unauthorized: text;
+        };
+   ok;
+ };
 type Dashboard = 
  record {
    generatedAt: int;
@@ -2083,6 +2053,43 @@ type Credit =
    text;
    text;
  };
+type CreateTrackResult = 
+ variant {
+   err: MusicError;
+   ok: Track;
+ };
+type CreateStripeCheckoutResult = 
+ variant {
+   err:
+    variant {
+      Busy: text;
+      InputError: text;
+      InvalidStatus: text;
+      NotFoundError: text;
+      PaymentFailed: text;
+      Unauthorized: text;
+    };
+   ok: record {url: text;};
+ };
+type CreateRoleResult = 
+ variant {
+   err: Error;
+   ok: RoleId;
+ };
+type CreateReleaseResult = 
+ variant {
+   err: MusicError;
+   ok: Release;
+ };
+type CreateProductResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          InternalError: text;
+          Unauthorized: text;
+        };
+   ok: Product;
+ };
 type CreateProductInput = 
  record {
    category: opt text;
@@ -2091,6 +2098,17 @@ type CreateProductInput =
    tags: opt vec text;
    title: text;
    variants: vec VariantInput;
+ };
+type CreateOrderResult = 
+ variant {
+   err: variant {InternalError: text;};
+   ok: Order;
+ };
+type CreateOrderInput = 
+ record {
+   items: vec OrderLineInput;
+   paymentCurrency: Currency;
+   shippingAddress: opt ShippingAddress;
  };
 type ContrastFailure = 
  record {
@@ -2107,6 +2125,15 @@ type Column =
  record {
    elements: vec ElementNode;
    span: nat;
+ };
+type CheckPaymentResult = 
+ variant {
+   err: variant {
+          NotFoundError: text;
+          PaymentFailed: text;
+          Unauthorized: text;
+        };
+   ok;
  };
 type CatalogVariant = 
  record {
@@ -2146,6 +2173,15 @@ type CancelReason =
    merchant;
    paymentMismatch;
  };
+type CancelOrderResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          NotFoundError: text;
+          Unauthorized: text;
+        };
+   ok: Order;
+ };
 type AutoTopUpStatus = 
  record {
    lastRun: opt TopUpRun;
@@ -2156,6 +2192,11 @@ type AutoTopUpStatus =
                       count: nat;
                       e8s: nat;
                     };
+ };
+type AutoTopUpPage = 
+ record {
+   items: vec TopUp;
+   next: opt nat;
  };
 type AudioFormat = 
  variant {
@@ -2171,6 +2212,11 @@ type AudioFile =
    bytes: nat;
    format: AudioFormat;
    mediaKey: text;
+ };
+type AssignRoleResult = 
+ variant {
+   err: Error;
+   ok;
  };
 type AssetKey = text;
 type AssetClass = 
@@ -2219,6 +2265,15 @@ type ArtistLink =
    kind: ArtistLinkKind;
    url: text;
  };
+type ArchiveProductResult = 
+ variant {
+   err: variant {
+          InputError: text;
+          InternalError: text;
+          Unauthorized: text;
+        };
+   ok: Product;
+ };
 type Align = 
  variant {
    center;
@@ -2249,15 +2304,8 @@ type Address =
    postalCode: text;
    region: text;
  };
-type Account__1 = 
- record {
-   owner: principal;
-   subaccount: opt blob;
- };
 type Account = 
  record {
-   identifier: text;
-   name: opt text;
    owner: principal;
    subaccount: opt blob;
  };

@@ -6,7 +6,12 @@ import AuthService "../lib/auth";
 import ShopPermissions "../lib/permissions";
 import PubSubService "../lib/pubsub";
 
-/// Event subscriptions (per caller: subscribing again replaces the listener). Core subscribes to all four.
+/// Event subscriptions (per caller: subscribing again changes nothing). Core subscribes to all four.
+///
+/// The shop calls a fixed method on the subscriber's own canister for each event
+/// (`PubSubService.LISTENER_METHODS`: `onProductUpdated`, `onProductDeleted`, `onShopDetailsUpdated`,
+/// `onOrderUpdated`), never another canister, so a subscriber can't send a shop's events, which
+/// carry buyers and order contents, elsewhere (BRE-233).
 ///
 /// Only the shop's controllers and principals with the Owner, Admin or Marketplace role may
 /// subscribe, and each event has at most `PubSubService.MAX_SUBSCRIBERS_PER_EVENT` subscribers
@@ -23,12 +28,10 @@ mixin (pubSubService : PubSubService.PubSubService, authService : AuthService.Au
         };
     };
 
-    /// Registers `caller` as a subscriber for active product create/update events.
-    public shared ({ caller }) func subscribeToProductUpdated(
-        listener : PubSubService.ProductUpdatedEventListener
-    ) : async () {
+    /// Subscribes `caller` to active product create/update events, sent to its `onProductUpdated`.
+    public shared ({ caller }) func subscribeToProductUpdated() : async () {
         pubSubService.logger.info("Subscribing caller to product updated events: " # Principal.toText(caller));
-        await* requireSubscribed(pubSubService.subscribeToProductUpdated(caller, listener));
+        await* requireSubscribed(pubSubService.subscribeToProductUpdated(caller));
     };
 
     /// Removes the caller's own subscription, so it needs no role.
@@ -37,12 +40,10 @@ mixin (pubSubService : PubSubService.PubSubService, authService : AuthService.Au
         pubSubService.logger.info("Unsubscribed caller from product updated events: " # Principal.toText(caller));
     };
 
-    /// Registers `caller` as a subscriber for product delete/archive notifications.
-    public shared ({ caller }) func subscribeToProductDeleted(
-        listener : PubSubService.ProductDeletedEventListener
-    ) : async () {
+    /// Subscribes `caller` to product delete/archive notifications, sent to its `onProductDeleted`.
+    public shared ({ caller }) func subscribeToProductDeleted() : async () {
         pubSubService.logger.info("Subscribing caller to product deleted events: " # Principal.toText(caller));
-        await* requireSubscribed(pubSubService.subscribeToProductDeleted(caller, listener));
+        await* requireSubscribed(pubSubService.subscribeToProductDeleted(caller));
     };
 
     /// Removes the caller's own subscription, so it needs no role.
@@ -51,12 +52,10 @@ mixin (pubSubService : PubSubService.PubSubService, authService : AuthService.Au
         pubSubService.logger.info("Unsubscribed caller from product deleted events: " # Principal.toText(caller));
     };
 
-    /// Registers `caller` as a subscriber for shop metadata and location change events.
-    public shared ({ caller }) func subscribeToShopDetailsUpdated(
-        listener : PubSubService.ShopDetailsUpdatedEventListener
-    ) : async () {
+    /// Subscribes `caller` to shop metadata and location change events, sent to its `onShopDetailsUpdated`.
+    public shared ({ caller }) func subscribeToShopDetailsUpdated() : async () {
         pubSubService.logger.info("Subscribing caller to shop details updated events: " # Principal.toText(caller));
-        await* requireSubscribed(pubSubService.subscribeToShopDetailsUpdated(caller, listener));
+        await* requireSubscribed(pubSubService.subscribeToShopDetailsUpdated(caller));
     };
 
     /// Removes the caller's own subscription, so it needs no role.
@@ -65,13 +64,11 @@ mixin (pubSubService : PubSubService.PubSubService, authService : AuthService.Au
         pubSubService.logger.info("Unsubscribed caller from shop details updated events: " # Principal.toText(caller));
     };
 
-    /// Registers `caller` as a subscriber for order create/update events, which carry the buyer
-    /// and the order contents.
-    public shared ({ caller }) func subscribeToOrderUpdated(
-        listener : PubSubService.OrderUpdatedEventListener
-    ) : async () {
+    /// Subscribes `caller` to order create/update events, which carry the buyer and the order
+    /// contents, sent to its `onOrderUpdated`.
+    public shared ({ caller }) func subscribeToOrderUpdated() : async () {
         pubSubService.logger.info("Subscribing caller to order updated events: " # Principal.toText(caller));
-        await* requireSubscribed(pubSubService.subscribeToOrderUpdated(caller, listener));
+        await* requireSubscribed(pubSubService.subscribeToOrderUpdated(caller));
     };
 
     /// Removes the caller's own subscription, so it needs no role.
@@ -86,19 +83,23 @@ mixin (pubSubService : PubSubService.PubSubService, authService : AuthService.Au
         pubSubService.subscriptionsOf(caller);
     };
 
+    type ListEventSubscribersResult = Result<PubSubService.Subscribers, { #Unauthorized : Text }>;
+
     /// Lists each event's subscribers. Owner or Admin.
-    public shared query ({ caller }) func listEventSubscribers() : async Result<PubSubService.Subscribers, { #Unauthorized : Text }> {
+    public shared query ({ caller }) func listEventSubscribers() : async ListEventSubscribersResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.eventsView)) {
             return #err(#Unauthorized("Only Owner or Admin can list event subscribers"));
         };
         #ok(pubSubService.listSubscribers());
     };
 
+    type RemoveEventSubscriberResult = Result<Bool, { #Unauthorized : Text }>;
+
     /// Removes `principal`'s subscription to `event`; returns whether it had one. Owner or Admin.
     public shared ({ caller }) func removeEventSubscriber(
         event : PubSubService.EventKind,
         principal : Principal,
-    ) : async Result<Bool, { #Unauthorized : Text }> {
+    ) : async RemoveEventSubscriberResult {
         if (not AuthService.hasPermission(authService, caller, ShopPermissions.eventsManage)) {
             return #err(#Unauthorized("Only Owner or Admin can remove event subscribers"));
         };

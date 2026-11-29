@@ -28,12 +28,15 @@ module {
         freezing : ?Freezing;
     };
 
+    /// A canister's status, or why canister_status failed.
+    public type CyclesStatusResult = Result<CyclesStatus, Text>;
+
     public type CanisterCycles = {
         kind : CanisterKind;
         canisterId : Principal;
         /// An error when canister_status failed, typically because core is neither a controller nor
         /// a status viewer of the canister.
-        status : Result<CyclesStatus, Text>;
+        status : CyclesStatusResult;
     };
 
     /// The subset of the management canister's canister_status result this module reads.

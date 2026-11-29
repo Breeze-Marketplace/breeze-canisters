@@ -129,18 +129,22 @@ mixin (
         };
     };
 
+    type AutoTopUpPage = Pagination.Page<AutoTopUp.TopUp, Nat>;
+
     /// `Funds.View`: top-ups that moved ICP, newest first, before id `after`. Empty for anyone else.
-    public query ({ caller }) func listAutoTopUps(after : ?Nat, limit : ?Nat) : async Pagination.Page<AutoTopUp.TopUp, Nat> {
+    public query ({ caller }) func listAutoTopUps(after : ?Nat, limit : ?Nat) : async AutoTopUpPage {
         if (caller.isAnonymous() or not AuthService.hasPermission(authService, caller, ShopPermissions.fundsView)) {
             return { items = []; next = null };
         };
         AutoTopUp.page(autoTopUp, after, limit);
     };
 
+    type SetAutoTopUpResult = Result<(), SetAutoTopUpError>;
+
     /// Owner only: turns auto top-up on with `settings`, or off with null. When on, the shop
     /// converts ICP from its main account into cycles for itself or its vault whenever either is
     /// under `thresholdCycles`, `topUpE8s` at a time, at most `maxE8sPer30Days` in any 30 days.
-    public shared ({ caller }) func setAutoTopUp(settings : ?AutoTopUp.TopUpSettings) : async Result<(), SetAutoTopUpError> {
+    public shared ({ caller }) func setAutoTopUp(settings : ?AutoTopUp.TopUpSettings) : async SetAutoTopUpResult {
         if (caller.isAnonymous() or not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop owner can set up auto top-up"));
         };
@@ -158,9 +162,11 @@ mixin (
         #ok;
     };
 
+    type RunAutoTopUpResult = Result<AutoTopUp.TopUpRun, RunAutoTopUpError>;
+
     /// Owner only: runs auto top-up now instead of waiting for the hourly check. With auto top-up
     /// off it only asks the CMC about top-ups still waiting on it.
-    public shared ({ caller }) func runAutoTopUp() : async Result<AutoTopUp.TopUpRun, RunAutoTopUpError> {
+    public shared ({ caller }) func runAutoTopUp() : async RunAutoTopUpResult {
         if (caller.isAnonymous() or not AuthService.isOwner(authService, caller)) {
             return #err(#Unauthorized("Only the shop owner can run auto top-up"));
         };

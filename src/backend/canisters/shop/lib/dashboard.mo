@@ -9,6 +9,7 @@ import Text "mo:core/Text";
 import Types "mo:core/Types";
 
 import OrderExpiry "order_expiry";
+import PaymentCurrency "payment_currency";
 
 /// The shop admin dashboard (BRE-146): what needs the merchant's attention and how the shop is
 /// selling. Takes structural product, inventory and order fields rather than `../types` (which
@@ -21,15 +22,7 @@ module Dashboard {
     public let RECENT_ORDERS : Nat = 5;
     public let TOP_PRODUCTS : Nat = 5;
 
-    /// Same shape as `Money` in `../types`.
-    public type Money = {
-        currency : {
-            class_ : { #Cryptocurrency; #FiatCurrency };
-            symbol : Text;
-        };
-        amount : Nat64;
-        metadata : { decimals : Nat32 };
-    };
+    public type Money = PaymentCurrency.Money;
 
     public type ProductStatus = { #Draft; #Active; #Inactive; #Archived };
 

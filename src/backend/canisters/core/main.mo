@@ -7,6 +7,7 @@ import { type Result } "mo:core/Result";
 import Time "mo:core/Time";
 import Timer "mo:core/Timer";
 import Map "mo:map/Map";
+import Option "mo:core/Option";
 import Set "mo:map/Set";
 import CoreSet "mo:core/Set";
 
@@ -350,7 +351,7 @@ shared ({ caller = initializer }) persistent actor class Core() = self {
     transient let subscriptionChecks : OrderAPI.SubscriptionCheckHooks = {
         orderLog;
         getSubscriptions = ShopEvents.subscriptions;
-        subscribe = ShopEvents.subscriber(coreId);
+        subscribe = ShopEvents.subscribe;
         syncProducts = func(shopId : Principal) : async Result<(), Text> {
             switch (await ShopAPI.syncShopProducts(shopApi, shopId, productPages)) {
                 case (#ok({ complete = true })) #ok;
@@ -359,13 +360,41 @@ shared ({ caller = initializer }) persistent actor class Core() = self {
                 case (#err(e)) #err(debug_show e);
             };
         };
+        syncDetails = func(shopId : Principal) : async Result<(), Text> {
+            let shop = actor (shopId.toText()) : ShopInterface.Shop;
+            let details = await (with timeout = 30) shop.getShopDetails();
+            let { presentation } = await (with timeout = 30) shop.getShopPresentation();
+            // A private location is hidden from core unless the shop granted it `#Marketplace`, but
+            // events carry it: keep the one core has rather than erase it.
+            let knownLocation = switch (Map.get(shopRegistry, Map.phash, shopId)) {
+                case (?item) item.shopDetails.physicalLocation;
+                case null null;
+            };
+            let physicalLocation = if (details.physicalLocation == null and not details.showPhysicalLocation) knownLocation else details.physicalLocation;
+            ShopAPI.syncShopDetails(
+                shopApi,
+                shopId,
+                {
+                    data = {
+                        name = details.name;
+                        description = details.description;
+                        logoUrl = Option.get(details.logoUrl, "");
+                        bannerImageUrl = details.bannerImageUrl;
+                        physicalLocation;
+                        locationPublic = details.showPhysicalLocation;
+                        presentation;
+                    };
+                },
+            );
+            #ok;
+        };
     };
 
     transient let shopCreationApi = ShopCreationAPI.API({
         state = shopCreationState;
         self = Principal.fromActor(self);
         ledgers = {
-            balanceOf = func(currency : ShopCreationAPI.Currency, account : ShopCreationAPI.Account) : async Nat {
+            balanceOf = func(currency : ShopCreationAPI.QuoteCurrency, account : ShopCreationAPI.Account) : async Nat {
                 switch (currency) {
                     case (#ICP) { await Ledger.icrc1_balance_of(account) };
                     case (#ckUSDC) {
@@ -373,13 +402,13 @@ shared ({ caller = initializer }) persistent actor class Core() = self {
                     };
                 };
             };
-            fee = func(currency : ShopCreationAPI.Currency) : async Nat {
+            fee = func(currency : ShopCreationAPI.QuoteCurrency) : async Nat {
                 switch (currency) {
                     case (#ICP) { await Ledger.icrc1_fee() };
                     case (#ckUSDC) { await CKUSDC_Ledger.icrc1_fee() };
                 };
             };
-            transfer = func(currency : ShopCreationAPI.Currency, args : ShopCreationAPI.TransferArgs) : async Result<Nat, Text> {
+            transfer = func(currency : ShopCreationAPI.QuoteCurrency, args : ShopCreationAPI.TransferArgs) : async Result<Nat, Text> {
                 let transferArg = {
                     from_subaccount = ?args.fromSubaccount;
                     to = args.to;
@@ -495,7 +524,7 @@ shared ({ caller = initializer }) persistent actor class Core() = self {
 
         // Outside the try above so a failed media link doesn't also leave the shop unsubscribed.
         // A failure is recorded for listUnsubscribedShops / resubscribeShops instead of returned.
-        switch (await OrderAPI.subscribeShop(orderApi, canisterId, ShopEvents.subscriber(coreId))) {
+        switch (await OrderAPI.subscribeShop(orderApi, canisterId, ShopEvents.subscribe)) {
             case (#ok) {
                 logger.info("Subscribed to events of shop " # Principal.toText(canisterId));
             };
@@ -531,8 +560,8 @@ shared ({ caller = initializer }) persistent actor class Core() = self {
     );
     include History(adminApi, marketplaceHistory);
     include ShopCreation(shopCreationApi, adminApi, shopCreationState, exchangeRates, userRegistry, createShopForQuote, marketplaceHistory, recordAlert);
-    include Shops(shopApi, adminApi, shopCanistersState, handoverState, shopCallFeesState, userRegistry, marketplaceHistory, recordAlert, coreId, productPages, func(shopId : Principal) = OrderAPI.forgetShop(orderApi, shopId));
-    include Orders(orderApi, adminApi, shopRegistry, shopCallFeesState, coreId, subscriptionChecks);
+    include Shops(shopApi, adminApi, shopCanistersState, handoverState, shopCallFeesState, userRegistry, marketplaceHistory, recordAlert, productPages, func(shopId : Principal) = OrderAPI.forgetShop(orderApi, shopId));
+    include Orders(orderApi, adminApi, shopRegistry, shopCallFeesState, subscriptionChecks);
     include ShopCallFees(shopCallFeesState, marketplaceHistory);
     include Balances(adminApi, coreId, shopCreationState, emptyQuoteDeposits);
     include Upgrades(adminApi, shopCanistersState, shopRegistry, upgradesState, upgradesBusy, handoverState, marketplaceHistory, logger);

@@ -974,6 +974,9 @@ suite(
                     syncProducts = func(_ : Principal) : async Result.Result<(), Text> {
                         #ok;
                     };
+                    syncDetails = func(_ : Principal) : async Result.Result<(), Text> {
+                        #ok;
+                    };
                 };
 
                 let checked = await OrderAPI.checkShopSubscriptions(api, [shopId], hooks);
@@ -989,7 +992,8 @@ suite(
                 };
                 expect.nat(buyerOrders(api).size()).equal(1);
 
-                let resubscribed = await OrderAPI.resubscribeShops(api, [shopId], func(_ : Principal) : async () {}, shop.hooks);
+                subscribeFails := false;
+                let resubscribed = await OrderAPI.resubscribeShops(api, [shopId], hooks);
                 expect.nat(caughtUp(resubscribed[0].orders).events).equal(1);
                 expect.nat(buyerOrders(api).size()).equal(2);
             },

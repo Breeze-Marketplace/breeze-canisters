@@ -20,6 +20,7 @@ import WithdrawalAddresses "lib/withdrawal_addresses";
 import AutoTopUp "lib/auto_top_up";
 import ShopPermissions "lib/permissions";
 import Marketplaces "lib/marketplaces";
+import ShopStandards "lib/standards";
 import Permissions "../../lib/Permissions";
 import Set "mo:core/Set";
 
@@ -45,6 +46,7 @@ import {
 import Logger "../../lib/Logger";
 import ExchangeRatesMixin "../../mixins/ExchangeRates";
 import LogsApi "../../mixins/Logs";
+import SupportedStandards "../../mixins/SupportedStandards";
 
 import PubSubApi "mixins/PubSubApi";
 import OwnershipApi "mixins/OwnershipApi";
@@ -188,10 +190,10 @@ shared ({ caller = initializer }) persistent actor class Shop(
         productVariants = productVariants;
     });
 
-    let productUpdatedSubscribers : Map.Map<Principal, PubSubService.ProductUpdatedEventListener>;
-    let productDeletedSubscribers : Map.Map<Principal, PubSubService.ProductDeletedEventListener>;
-    let shopDetailsUpdatedSubscribers : Map.Map<Principal, PubSubService.ShopDetailsUpdatedEventListener>;
-    let orderUpdatedSubscribers : Map.Map<Principal, PubSubService.OrderUpdatedEventListener>;
+    let productUpdatedSubscribers : PubSubService.SubscriberSet;
+    let productDeletedSubscribers : PubSubService.SubscriberSet;
+    let shopDetailsUpdatedSubscribers : PubSubService.SubscriberSet;
+    let orderUpdatedSubscribers : PubSubService.SubscriberSet;
     transient let pubSubService = PubSubService.PubSubService(
         productUpdatedSubscribers,
         productDeletedSubscribers,
@@ -222,6 +224,7 @@ shared ({ caller = initializer }) persistent actor class Shop(
     include StorefrontApi(storefront, media, authService, logger);
     include PresentationApi(presentation, profile, media, authService, pubSubService, logger);
     include MusicApi(music, products, productVariants, orders, productService, authService, unpaidOrderHolds, pubSubService, logger);
+    include SupportedStandards(ShopStandards.supported());
     include LogsApi(
         logState,
         func(caller : Principal) : Bool {

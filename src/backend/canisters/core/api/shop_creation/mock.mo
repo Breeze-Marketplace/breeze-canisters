@@ -3,11 +3,11 @@ import { type Result } "mo:core/Result";
 
 import Runtime "mo:core/Runtime";
 
-import { type Account; type Currency; type Ledgers; type TransferArgs } "./lib";
+import { type Account; type QuoteCurrency; type Ledgers; type TransferArgs } "./lib";
 
 module {
     public type MockedTransfer = {
-        currency : Currency;
+        currency : QuoteCurrency;
         fromSubaccount : Blob;
         to : Account;
         amount : Nat;
@@ -20,7 +20,7 @@ module {
     /// so a quote that reads or pays from the wrong ledger fails.
     public type MockLedgerState = {
         var balance : Nat;
-        var depositCurrency : Currency;
+        var depositCurrency : QuoteCurrency;
         var failTransfers : Bool;
         /// Makes `transfer` trap before it moves anything, as a trapping ledger would.
         var trapTransfers : Bool;
@@ -41,11 +41,11 @@ module {
             transfers = List.empty();
         };
         let ledgers : Ledgers = {
-            balanceOf = func(currency : Currency, _ : Account) : async Nat {
+            balanceOf = func(currency : QuoteCurrency, _ : Account) : async Nat {
                 if (currency == state.depositCurrency) { state.balance } else { 0 };
             };
-            fee = func(_ : Currency) : async Nat { state.fee };
-            transfer = func(currency : Currency, args : TransferArgs) : async Result<Nat, Text> {
+            fee = func(_ : QuoteCurrency) : async Nat { state.fee };
+            transfer = func(currency : QuoteCurrency, args : TransferArgs) : async Result<Nat, Text> {
                 if (state.trapTransfers) {
                     Runtime.trap("ledger trapped");
                 };

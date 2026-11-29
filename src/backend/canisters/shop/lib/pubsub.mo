@@ -2,6 +2,7 @@ import Map "mo:map/Map";
 import Principal "mo:core/Principal";
 import Array "mo:core/Array";
 import Error "mo:core/Error";
+import InternetComputer "mo:core/InternetComputer";
 import Iter "mo:core/Iter";
 import List "mo:core/List";
 import Result "mo:core/Result";
@@ -46,10 +47,12 @@ module {
 
     public type ProductUpdatedEvent = { data : ProductUpdatedEventData };
 
+    /// The type of a subscriber's `onProductUpdated` method.
     public type ProductUpdatedEventListener = shared (event : ProductUpdatedEvent) -> async ();
 
     public type ProductDeletedEvent = { data : { productId : ProductId } };
 
+    /// The type of a subscriber's `onProductDeleted` method.
     public type ProductDeletedEventListener = shared (event : ProductDeletedEvent) -> async ();
 
     public type ShopUpdatedEventData = {
@@ -80,6 +83,7 @@ module {
 
     public type ShopDetailsUpdatedEvent = { data : ShopUpdatedEventData };
 
+    /// The type of a subscriber's `onShopDetailsUpdated` method.
     public type ShopDetailsUpdatedEventListener = shared (event : ShopDetailsUpdatedEvent) -> async ();
 
     public type OrderUpdatedEventData = {
@@ -100,6 +104,7 @@ module {
 
     public type OrderUpdatedEvent = { data : OrderUpdatedEventData };
 
+    /// The type of a subscriber's `onOrderUpdated` method.
     public type OrderUpdatedEventListener = shared (event : OrderUpdatedEvent) -> async ();
 
     /// The events a shop publishes, for managing subscribers.
@@ -111,6 +116,19 @@ module {
     };
 
     public type SubscribeError = Subscriptions.SubscribeError;
+
+    /// Each event's subscribers. The shop calls the event's `LISTENER_METHODS` method on each one's
+    /// own canister, so a subscriber can't send the shop's events to another canister (BRE-233).
+    public type SubscriberSet = Map.Map<Principal, ()>;
+
+    /// The method a subscriber implements for each event (BRZ-SHOP-EVENTS-1), with the event's
+    /// `…EventListener` type.
+    public let LISTENER_METHODS = {
+        productUpdated = "onProductUpdated";
+        productDeleted = "onProductDeleted";
+        shopDetailsUpdated = "onShopDetailsUpdated";
+        orderUpdated = "onOrderUpdated";
+    };
 
     /// The principals subscribed to each event.
     public type Subscribers = {
@@ -133,18 +151,18 @@ module {
     /// and it's checked again before each notification: a subscriber that has lost its access is
     /// removed instead of notified. The anonymous principal is never allowed.
     public class PubSubService(
-        productUpdatedSubscribers : Map.Map<Principal, ProductUpdatedEventListener>,
-        productDeletedSubscribers : Map.Map<Principal, ProductDeletedEventListener>,
-        shopDetailsUpdatedSubscribers : Map.Map<Principal, ShopDetailsUpdatedEventListener>,
-        orderUpdatedSubscribers : Map.Map<Principal, OrderUpdatedEventListener>,
+        productUpdatedSubscribers : SubscriberSet,
+        productDeletedSubscribers : SubscriberSet,
+        shopDetailsUpdatedSubscribers : SubscriberSet,
+        orderUpdatedSubscribers : SubscriberSet,
         isAllowed : (Principal) -> Bool,
         _logger : Logger.BoundLogger,
         releaseOf : ?Deliverable -> ?MarketplaceRelease,
     ) {
         public let logger = _logger;
 
-        func subscribe<L>(event : Text, subscribers : Map.Map<Principal, L>, caller : Principal, listener : L) : Result.Result<(), SubscribeError> {
-            Subscriptions.subscribe(subscribers, isAllowed, event, caller, listener);
+        func subscribe(event : Text, subscribers : SubscriberSet, caller : Principal) : Result.Result<(), SubscribeError> {
+            Subscriptions.subscribe(subscribers, isAllowed, event, caller, ());
         };
 
         func allowedSubscribers<L>(event : Text, subscribers : Map.Map<Principal, L>) : [(Principal, L)] {
@@ -162,34 +180,40 @@ module {
             logger.error("Failed to notify " # event # " subscriber " # Principal.toText(subscriber) # ": " # Error.message(e));
         };
 
-        public func subscribeToProductUpdated(caller : Principal, listener : ProductUpdatedEventListener) : Result.Result<(), SubscribeError> {
-            subscribe("ProductUpdated", productUpdatedSubscribers, caller, listener);
+        /// Sends `arg` (the Candid-encoded event) to every allowed subscriber at once, calling
+        /// `method` on the subscriber's own canister (BRE-233). Then waits for the replies (each
+        /// bounded by `NOTIFY_TIMEOUT_SECONDS`), ignores what they hold and logs failures. Callers
+        /// `ignore` the result rather than wait for subscribers.
+        func notifyAll(event : Text, subscribers : SubscriberSet, method : Text, arg : Blob) : async* () {
+            let calls = List.empty<(Principal, async Blob)>();
+            for ((subscriber, _) in allowedSubscribers(event, subscribers).vals()) {
+                try {
+                    List.add(calls, (subscriber, (with timeout = NOTIFY_TIMEOUT_SECONDS; cycles = ShopCallFees.EVENT_CYCLES) InternetComputer.call(subscriber, method, arg)));
+                } catch (e) { logFailure(event, subscriber, e) };
+            };
+            for ((subscriber, call) in List.values(calls)) {
+                try { ignore await call } catch (e) {
+                    logFailure(event, subscriber, e);
+                };
+            };
+        };
+
+        public func subscribeToProductUpdated(caller : Principal) : Result.Result<(), SubscribeError> {
+            subscribe("ProductUpdated", productUpdatedSubscribers, caller);
         };
 
         public func unsubscribeFromProductUpdated(caller : Principal) : () {
             Map.delete(productUpdatedSubscribers, Map.phash, caller);
         };
 
-        /// Sends the event to every allowed subscriber at once, then waits for the replies (each
-        /// bounded by `NOTIFY_TIMEOUT_SECONDS`) and logs failures. Callers `ignore` the result
-        /// rather than wait for subscribers.
+        /// Sends the event to every allowed subscriber (`notifyAll`).
         public func notifyProductUpdated(product : Product) : async () {
             let event = { data = convertProduct(product, releaseOf) };
-            let calls = List.empty<(Principal, async ())>();
-            for ((p, listener) in allowedSubscribers("ProductUpdated", productUpdatedSubscribers).vals()) {
-                try {
-                    List.add(calls, (p, (with timeout = NOTIFY_TIMEOUT_SECONDS; cycles = ShopCallFees.EVENT_CYCLES) listener(event)));
-                } catch (e) { logFailure("ProductUpdated", p, e) };
-            };
-            for ((p, call) in List.values(calls)) {
-                try { await call } catch (e) {
-                    logFailure("ProductUpdated", p, e);
-                };
-            };
+            await* notifyAll("ProductUpdated", productUpdatedSubscribers, LISTENER_METHODS.productUpdated, to_candid (event));
         };
 
-        public func subscribeToProductDeleted(caller : Principal, listener : ProductDeletedEventListener) : Result.Result<(), SubscribeError> {
-            subscribe("ProductDeleted", productDeletedSubscribers, caller, listener);
+        public func subscribeToProductDeleted(caller : Principal) : Result.Result<(), SubscribeError> {
+            subscribe("ProductDeleted", productDeletedSubscribers, caller);
         };
 
         public func unsubscribeFromProductDeleted(caller : Principal) : () {
@@ -198,21 +222,11 @@ module {
 
         public func notifyProductDeleted(productId : ProductId) : async () {
             let event = { data = { productId } };
-            let calls = List.empty<(Principal, async ())>();
-            for ((p, listener) in allowedSubscribers("ProductDeleted", productDeletedSubscribers).vals()) {
-                try {
-                    List.add(calls, (p, (with timeout = NOTIFY_TIMEOUT_SECONDS; cycles = ShopCallFees.EVENT_CYCLES) listener(event)));
-                } catch (e) { logFailure("ProductDeleted", p, e) };
-            };
-            for ((p, call) in List.values(calls)) {
-                try { await call } catch (e) {
-                    logFailure("ProductDeleted", p, e);
-                };
-            };
+            await* notifyAll("ProductDeleted", productDeletedSubscribers, LISTENER_METHODS.productDeleted, to_candid (event));
         };
 
-        public func subscribeToShopDetailsUpdated(caller : Principal, listener : ShopDetailsUpdatedEventListener) : Result.Result<(), SubscribeError> {
-            subscribe("ShopDetailsUpdated", shopDetailsUpdatedSubscribers, caller, listener);
+        public func subscribeToShopDetailsUpdated(caller : Principal) : Result.Result<(), SubscribeError> {
+            subscribe("ShopDetailsUpdated", shopDetailsUpdatedSubscribers, caller);
         };
 
         public func unsubscribeFromShopDetailsUpdated(caller : Principal) : () {
@@ -221,21 +235,11 @@ module {
 
         public func notifyShopDetailsUpdated(eventData : ShopUpdatedEventData) : async () {
             let event = { data = eventData };
-            let calls = List.empty<(Principal, async ())>();
-            for ((p, listener) in allowedSubscribers("ShopDetailsUpdated", shopDetailsUpdatedSubscribers).vals()) {
-                try {
-                    List.add(calls, (p, (with timeout = NOTIFY_TIMEOUT_SECONDS; cycles = ShopCallFees.EVENT_CYCLES) listener(event)));
-                } catch (e) { logFailure("ShopDetailsUpdated", p, e) };
-            };
-            for ((p, call) in List.values(calls)) {
-                try { await call } catch (e) {
-                    logFailure("ShopDetailsUpdated", p, e);
-                };
-            };
+            await* notifyAll("ShopDetailsUpdated", shopDetailsUpdatedSubscribers, LISTENER_METHODS.shopDetailsUpdated, to_candid (event));
         };
 
-        public func subscribeToOrderUpdated(caller : Principal, listener : OrderUpdatedEventListener) : Result.Result<(), SubscribeError> {
-            subscribe("OrderUpdated", orderUpdatedSubscribers, caller, listener);
+        public func subscribeToOrderUpdated(caller : Principal) : Result.Result<(), SubscribeError> {
+            subscribe("OrderUpdated", orderUpdatedSubscribers, caller);
         };
 
         public func unsubscribeFromOrderUpdated(caller : Principal) : () {
@@ -246,17 +250,7 @@ module {
         /// pass `isAllowed` at send time, not only when it subscribed.
         public func notifyOrderUpdated(order : Order, logEvent : ?OrderLogEvent) : async () {
             let event = { data = convertOrder(order, logEvent) };
-            let calls = List.empty<(Principal, async ())>();
-            for ((p, listener) in allowedSubscribers("OrderUpdated", orderUpdatedSubscribers).vals()) {
-                try {
-                    List.add(calls, (p, (with timeout = NOTIFY_TIMEOUT_SECONDS; cycles = ShopCallFees.EVENT_CYCLES) listener(event)));
-                } catch (e) { logFailure("OrderUpdated", p, e) };
-            };
-            for ((p, call) in List.values(calls)) {
-                try { await call } catch (e) {
-                    logFailure("OrderUpdated", p, e);
-                };
-            };
+            await* notifyAll("OrderUpdated", orderUpdatedSubscribers, LISTENER_METHODS.orderUpdated, to_candid (event));
         };
 
         /// Removes `principal`'s subscription to `event`. Returns whether there was one.

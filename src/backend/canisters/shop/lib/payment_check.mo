@@ -2,7 +2,7 @@ import Map "mo:core/Map";
 import Nat32 "mo:core/Nat32";
 import List "mo:core/List";
 
-/// Per-order limit on the ledger reads that `checkPaymentICP` makes (BRE-70). Each order's payment
+/// Per-order limit on the ledger reads that `checkPayment` makes (BRE-70). Each order's payment
 /// account is read at most once every `COOLDOWN_NANOS`; a check inside that window gets the balance
 /// the last read returned instead of a new ledger call. The payment watcher reads accounts on its own
 /// timer, so a buyer's browser never needs to check more often than this.

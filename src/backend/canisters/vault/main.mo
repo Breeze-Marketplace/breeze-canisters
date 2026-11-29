@@ -6,12 +6,14 @@ import CertifiedAssets "mo:certified-assets";
 import Delivery "lib/Delivery";
 import Folders "lib/Folders";
 import Writers "lib/Writers";
+import VaultStandards "lib/Standards";
 import Types "types";
 import AssetApi "mixins/AssetApi";
 import HttpApi "mixins/HttpApi";
 import DeliverySettingsApi "mixins/DeliverySettingsApi";
 import LibraryApi "mixins/LibraryApi";
 import CyclesApi "mixins/CyclesApi";
+import SupportedStandards "../../mixins/SupportedStandards";
 
 shared ({ caller = creator }) persistent actor class Valut() = self {
     // Stable state gets its initial values from the migration chain in ./migrations.
@@ -57,6 +59,7 @@ shared ({ caller = creator }) persistent actor class Valut() = self {
     include DeliverySettingsApi(creator, deliverySettings);
     include LibraryApi(assets, certs, persistEntries, writers, folders);
     include CyclesApi();
+    include SupportedStandards(VaultStandards.supported());
 
     // Timers don't survive upgrades, so this runs after every install and upgrade. Arming one can't trap.
     ignore Timer.setTimer<system>(#seconds 0, recertifyAllAssets);
