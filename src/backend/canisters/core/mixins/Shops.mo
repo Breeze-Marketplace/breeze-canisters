@@ -33,7 +33,7 @@ mixin (
     // Drops how far core read an unregistered shop's order log (BRE-203).
     forgetShopOrders : (shopId : Principal) -> (),
 ) {
-    /// Registers an existing Shop canister in the marketplace. Used when a user creates a shop via other means (e.g. CLI) and wants to list it in the marketplace, or to re-register after unregistering. The caller must be a registered user and a controller of the canister, which core reads through `canister_status`: core must be a controller or status viewer of it (`icp canister settings update <shop> --add-status-viewer <core>`), and the caller's Breeze sign-in principal must be one of the controllers. The shop's vault is recorded too when the caller controls it and core can read its controllers; otherwise an admin links it with `linkShopVault`.
+    /// Registers an existing Shop canister in the marketplace. Used when a user creates a shop via other means (e.g. CLI) and wants to list it in the marketplace, or to re-register after unregistering. The caller must be a registered user and a controller of the canister, which core reads through `canister_status`: core must be a controller or status viewer of it (`icp canister settings update <shop> --add-status-viewer <core>`), and the caller's Murmur sign-in principal must be one of the controllers. The shop's vault is recorded too when the caller controls it and core can read its controllers; otherwise an admin links it with `linkShopVault`.
     public shared ({ caller }) func registerShop(req : ShopAPI.RegisterShopRequest) : async ShopAPI.RegisterShopResponse {
         let getControllers = func(canisterId : Principal) : async [Principal] {
             let ic = actor "aaaaa-aa" : ManagementInterface.Management;

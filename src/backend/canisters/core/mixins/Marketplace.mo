@@ -12,7 +12,7 @@ mixin (coreId : Principal, frontendCanisterId : ?Principal) {
         {
             backendCanisterId = coreId;
             frontendCanisterId;
-            name = "Breeze Marketplace";
+            name = "Murmur Marketplace";
         };
     };
 };

@@ -161,7 +161,7 @@ module {
 
     /// Step 1: adds `controller` as a controller of the shop's vault and the shop, next to core.
     /// Shop owner only. `controller` can't be the anonymous principal, core, the management
-    /// canister, the shop or its vault, or the owner's own (Breeze sign-in) principal, which only
+    /// canister, the shop or its vault, or the owner's own (Murmur sign-in) principal, which only
     /// works on the marketplace's frontend.
     public func start(deps : Deps, caller : Principal, shopId : Principal, controller : Principal) : async Result<(), HandoverError> {
         switch (isOwner(deps, caller, shopId)) {
@@ -183,7 +183,7 @@ module {
             return #err(#InvalidController("The anonymous principal can't control a canister."));
         };
         if (controller == caller) {
-            return #err(#InvalidController("That's the principal you sign in to Breeze with. It only works on the Breeze website, so you couldn't use it to manage your canisters. Use an icp identity or a wallet principal."));
+            return #err(#InvalidController("That's the principal you sign in to Murmur with. It only works on the Murmur website, so you couldn't use it to manage your canisters. Use an icp identity or a wallet principal."));
         };
         if (
             controller == deps.core or controller == shopId or controller == vaultId or Principal.toText(controller) == "aaaaa-aa"

@@ -54,7 +54,7 @@ mixin (
     type StartShopHandoverResult = Result<(), HandoverAPI.HandoverError>;
 
     /// Starts handing the shop and its vault over to `controller`, a principal the merchant
-    /// controls (an `icp identity` or a wallet; not their Breeze sign-in). Core adds it as a
+    /// controls (an `icp identity` or a wallet; not their Murmur sign-in). Core adds it as a
     /// controller of both, next to core, and nothing more happens until `controller` itself calls
     /// `confirmShopHandover`. Shop owner only.
     public shared ({ caller }) func startShopHandover(shopId : Principal, controller : Principal) : async StartShopHandoverResult {

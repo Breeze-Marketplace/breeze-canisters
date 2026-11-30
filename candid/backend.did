@@ -1422,7 +1422,7 @@ type Core =
    /// core never keeps a refund on the caller's behalf (BRE-83).
    refundShopCreationQuote: (quoteId: QuoteId, to: opt Account) ->
     (RefundShopCreationQuoteResult);
-   /// Registers an existing Shop canister in the marketplace. Used when a user creates a shop via other means (e.g. CLI) and wants to list it in the marketplace, or to re-register after unregistering. The caller must be a registered user and a controller of the canister, which core reads through `canister_status`: core must be a controller or status viewer of it (`icp canister settings update <shop> --add-status-viewer <core>`), and the caller's Breeze sign-in principal must be one of the controllers. The shop's vault is recorded too when the caller controls it and core can read its controllers; otherwise an admin links it with `linkShopVault`.
+   /// Registers an existing Shop canister in the marketplace. Used when a user creates a shop via other means (e.g. CLI) and wants to list it in the marketplace, or to re-register after unregistering. The caller must be a registered user and a controller of the canister, which core reads through `canister_status`: core must be a controller or status viewer of it (`icp canister settings update <shop> --add-status-viewer <core>`), and the caller's Murmur sign-in principal must be one of the controllers. The shop's vault is recorded too when the caller controls it and core can read its controllers; otherwise an admin links it with `linkShopVault`.
    registerShop: (req: RegisterShopRequest) -> (RegisterShopResponse);
    /// Unlocks a stuck quote so its owner can claim or refund it again. Returns its new status:
    /// `#Created` if its shop is registered, otherwise `#Paid` if its deposit covers the price, or
@@ -1489,7 +1489,7 @@ type Core =
    /// Needs `Upgrades.Run`.
    startCanister: (canisterId: principal) -> (StartCanisterResult);
    /// Starts handing the shop and its vault over to `controller`, a principal the merchant
-   /// controls (an `icp identity` or a wallet; not their Breeze sign-in). Core adds it as a
+   /// controls (an `icp identity` or a wallet; not their Murmur sign-in). Core adds it as a
    /// controller of both, next to core, and nothing more happens until `controller` itself calls
    /// `confirmShopHandover`. Shop owner only.
    startShopHandover: (shopId: principal, controller: principal) ->
