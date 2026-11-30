@@ -121,7 +121,7 @@ module {
     /// own canister, so a subscriber can't send the shop's events to another canister (BRE-233).
     public type SubscriberSet = Map.Map<Principal, ()>;
 
-    /// The method a subscriber implements for each event (BRZ-SHOP-EVENTS-1), with the event's
+    /// The method a subscriber implements for each event (MURMUR-SHOP-EVENTS-1), with the event's
     /// `…EventListener` type.
     public let LISTENER_METHODS = {
         productUpdated = "onProductUpdated";

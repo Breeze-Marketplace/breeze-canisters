@@ -1389,18 +1389,18 @@ type Core =
    /// when an order is created or its status changes. Every caller must attach
    /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116). A notification that shows core missed
    /// some of the shop's order log starts a short catch-up (BRE-203; rate-limited per shop).
-   /// It's the shop's `OrderUpdated` listener (BRZ-SHOP-EVENTS-1).
+   /// It's the shop's `OrderUpdated` listener (MURMUR-SHOP-EVENTS-1).
    onOrderUpdated: (req: TrackOrderRequest) -> ();
    /// Called by a Shop canister after deleting a product so the marketplace index stays in sync: the
-   /// shop's `ProductDeleted` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+   /// shop's `ProductDeleted` listener (MURMUR-SHOP-EVENTS-1). Every caller must attach
    /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
    onProductDeleted: (event: ProductDeletedEvent) -> ();
    /// Called by a Shop canister after updating a product so the marketplace index stays in sync: the
-   /// shop's `ProductUpdated` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+   /// shop's `ProductUpdated` listener (MURMUR-SHOP-EVENTS-1). Every caller must attach
    /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
    onProductUpdated: (event: ProductUpdatedEvent) -> ();
    /// Called by a Shop canister after updating its public details so the marketplace home list stays in
-   /// sync: the shop's `ShopDetailsUpdated` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+   /// sync: the shop's `ShopDetailsUpdated` listener (MURMUR-SHOP-EVENTS-1). Every caller must attach
    /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
    onShopDetailsUpdated: (event: ShopDetailsUpdatedEvent) -> ();
    /// Publishes a shop or vault wasm version stored in the canister factory, with release notes

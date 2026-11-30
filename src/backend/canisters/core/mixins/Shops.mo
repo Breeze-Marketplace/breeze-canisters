@@ -190,7 +190,7 @@ mixin (
     };
 
     /// Called by a Shop canister after updating its public details so the marketplace home list stays in
-    /// sync: the shop's `ShopDetailsUpdated` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+    /// sync: the shop's `ShopDetailsUpdated` listener (MURMUR-SHOP-EVENTS-1). Every caller must attach
     /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
     public shared ({ caller }) func onShopDetailsUpdated(event : ShopInterface.ShopDetailsUpdatedEvent) : async () {
         await* ShopCallFeesAPI.chargeOrReject<system>(callFees);
@@ -219,7 +219,7 @@ mixin (
     };
 
     /// Called by a Shop canister after updating a product so the marketplace index stays in sync: the
-    /// shop's `ProductUpdated` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+    /// shop's `ProductUpdated` listener (MURMUR-SHOP-EVENTS-1). Every caller must attach
     /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
     public shared ({ caller }) func onProductUpdated(event : ShopInterface.ProductUpdatedEvent) : async () {
         await* ShopCallFeesAPI.chargeOrReject<system>(callFees);
@@ -235,7 +235,7 @@ mixin (
     };
 
     /// Called by a Shop canister after deleting a product so the marketplace index stays in sync: the
-    /// shop's `ProductDeleted` listener (BRZ-SHOP-EVENTS-1). Every caller must attach
+    /// shop's `ProductDeleted` listener (MURMUR-SHOP-EVENTS-1). Every caller must attach
     /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116).
     public shared ({ caller }) func onProductDeleted(event : ShopInterface.ProductDeletedEvent) : async () {
         await* ShopCallFeesAPI.chargeOrReject<system>(callFees);

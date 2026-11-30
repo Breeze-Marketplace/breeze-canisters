@@ -12,10 +12,10 @@ module {
 
     /// The standard whose subscribe methods take no listener: the shop calls fixed methods on the
     /// caller (BRE-233).
-    let EVENTS_STANDARD = "BRZ-SHOP-EVENTS-1";
+    let EVENTS_STANDARD = "MURMUR-SHOP-EVENTS-1";
 
     /// Subscribes the caller (core) to the shop's details, product and order events. Throws if a call
-    /// fails, or if the shop doesn't list `BRZ-SHOP-EVENTS-1`: an older shop takes a function
+    /// fails, or if the shop doesn't list `MURMUR-SHOP-EVENTS-1`: an older shop takes a function
     /// reference instead, so it has to be upgraded first.
     public func subscribe(shopId : Principal) : async () {
         let shop = actor (shopId.toText()) : ShopInterface.Shop;

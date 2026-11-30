@@ -21,7 +21,7 @@ mixin (
     /// when an order is created or its status changes. Every caller must attach
     /// `ShopCallFees.EVENT_CYCLES` once enforced (BRE-116). A notification that shows core missed
     /// some of the shop's order log starts a short catch-up (BRE-203; rate-limited per shop).
-    /// It's the shop's `OrderUpdated` listener (BRZ-SHOP-EVENTS-1).
+    /// It's the shop's `OrderUpdated` listener (MURMUR-SHOP-EVENTS-1).
     public shared ({ caller }) func onOrderUpdated(req : OrderAPI.TrackOrderRequest) : async () {
         await* ShopCallFeesAPI.chargeOrReject<system>(callFees);
         await* recordOrderEvent(caller, req);

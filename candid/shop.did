@@ -615,7 +615,7 @@ type Shop =
    /// Lets `principal` (core) subscribe to the shop's events and see a private location. Owner only.
    grantMarketplaceAccess: ("principal": principal) ->
     (GrantMarketplaceAccessResult);
-   /// The standards this canister implements: ICRC-10 and the Breeze standards (`BRZ-*`) whose
+   /// The standards this canister implements: ICRC-10 and the Murmur standards (`MURMUR-*`) whose
    /// methods it has. Fixed for a given wasm version, so clients may cache it per version. No caller
    /// check: it is the same for everyone.
    icrc10_supported_standards: () -> (vec Standard) query;
