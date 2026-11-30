@@ -6,21 +6,21 @@ import Option "mo:core/Option";
 import Principal "mo:core/Principal";
 import { type Result } "mo:core/Result";
 
-import MockLogger "../../../../../lib/Logger/mock";
+import LoggerMock "../../../../../lib/test/mocks/Logger";
 
 import CanisterManagementAPI "../lib";
-import { mockCanisterFactory } "../mock";
+import CanisterFactoryMock "../../../test/mocks/CanisterFactory";
 
 suite(
     "releaseCanister",
     func() : async () {
         let canisterId = Principal.fromText("uxrrr-q7777-77774-qaaaq-cai");
-        let logger = MockLogger.bind(MockLogger.new(Principal.fromText("aaaaa-aa")));
+        let logger = LoggerMock.silent();
 
         await test(
             "adds canister to pool on success",
             func() : async () {
-                let mockedFactory = mockCanisterFactory(null);
+                let mockedFactory = CanisterFactoryMock.new(null);
                 await CanisterManagementAPI.releaseCanister(
                     canisterId,
                     {
@@ -42,7 +42,7 @@ suite(
                 func unauthorizedAddToPool(_ : Principal) : async Result<(), { #Unauthorized : Text }> {
                     #err(#Unauthorized("Access denied"));
                 };
-                let mockedFactory = mockCanisterFactory(?unauthorizedAddToPool);
+                let mockedFactory = CanisterFactoryMock.new(?unauthorizedAddToPool);
                 await CanisterManagementAPI.releaseCanister(
                     canisterId,
                     {

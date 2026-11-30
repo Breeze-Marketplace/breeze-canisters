@@ -11,7 +11,7 @@ import CoreSet "mo:core/Set";
 import Map "mo:map/Map";
 
 import ShopProvisioning "../../../provisioning/shop";
-import MockLogger "../../../../../lib/Logger/mock";
+import LoggerMock "../../../../../lib/test/mocks/Logger";
 import WasmVersion "../../../../../lib/WasmVersion";
 import ShopInterface "../../../../../interfaces/shop";
 import Management "../../../../../interfaces/management";
@@ -19,7 +19,7 @@ import Management "../../../../../interfaces/management";
 import { type ReleaseCanisterDependencies } "../../canister_management";
 import ShopAPI "../lib";
 import Slug "../slug";
-import { mockProductIndex } "./mock";
+import ProductIndexMock "../../../test/mocks/ProductIndex";
 
 module {
     public let defaultCreateShopRequest : ShopAPI.CreateShopRequest = {
@@ -88,7 +88,7 @@ module {
         let artistShops = CoreSet.empty<Principal>();
         let hiddenShops = CoreSet.empty<Principal>();
         let managedShopsByUser = Map.new<Principal, [Principal]>();
-        let mockedProductIndex = mockProductIndex(null);
+        let mockedProductIndex = ProductIndexMock.new(ProductIndexMock.defaults);
         let slugs : ShopAPI.SlugState = {
             bySlug = CoreMap.empty<Text, Principal>();
             byShop = CoreMap.empty<Principal, [Text]>();
@@ -136,7 +136,7 @@ module {
                     #ok(defaultPrincipal());
                 };
             };
-            logger = MockLogger.bind(MockLogger.new(defaultPrincipal()));
+            logger = LoggerMock.silent();
             releaseCanister = func(_ : Principal, _ : ReleaseCanisterDependencies) : async () {};
             createMediaCanister = func(_ : Principal) : async Result<Principal, { #Unauthorized; #WasmNotFound; #InsufficientCycles : Text; #FailedToCreate : Text }> {
                 #ok(defaultPrincipal());

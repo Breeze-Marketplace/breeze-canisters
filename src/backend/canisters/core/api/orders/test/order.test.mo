@@ -5,7 +5,6 @@ import Array "mo:core/Array";
 import Error "mo:core/Error";
 import Iter "mo:core/Iter";
 import Nat32 "mo:core/Nat32";
-import Nat64 "mo:core/Nat64";
 import Option "mo:core/Option";
 import Principal "mo:core/Principal";
 import Result "mo:core/Result";
@@ -17,8 +16,8 @@ import CoreSet "mo:core/Set";
 import Map "mo:map/Map";
 import Set "mo:map/Set";
 
-import MockLogger "../../../../../lib/Logger/mock";
 import OrderAPI "../lib";
+import OrderFixtures "./fixtures";
 import ShopInterface "../../../../../interfaces/shop";
 
 /// The order IDs in `buyer`'s index, in index order (newest first).
@@ -39,17 +38,6 @@ suite(
             func() : async () {
                 let userA = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
                 let userB = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
-                let usd = {
-                    class_ = #FiatCurrency;
-                    symbol = "USD";
-                };
-                let usdAmount = func(amount : Nat64) : ShopInterface.Money {
-                    {
-                        currency = usd;
-                        amount = amount;
-                        metadata = { decimals = 2 };
-                    };
-                };
                 let orders : [(OrderAPI.OrderKey, OrderAPI.Order)] = [
                     (
                         "aaaaa-aa:1",
@@ -59,11 +47,11 @@ suite(
                             buyer = userA;
                             items = [];
                             totals = {
-                                subtotal = usdAmount(0);
-                                discounts = usdAmount(0);
-                                tax = usdAmount(0);
-                                shipping = usdAmount(0);
-                                total = usdAmount(0);
+                                subtotal = OrderFixtures.usd(0);
+                                discounts = OrderFixtures.usd(0);
+                                tax = OrderFixtures.usd(0);
+                                shipping = OrderFixtures.usd(0);
+                                total = OrderFixtures.usd(0);
                             };
                             status = #created;
                             createdAt = Time.now();
@@ -77,11 +65,11 @@ suite(
                             buyer = userA;
                             items = [];
                             totals = {
-                                subtotal = usdAmount(0);
-                                discounts = usdAmount(0);
-                                tax = usdAmount(0);
-                                shipping = usdAmount(0);
-                                total = usdAmount(0);
+                                subtotal = OrderFixtures.usd(0);
+                                discounts = OrderFixtures.usd(0);
+                                tax = OrderFixtures.usd(0);
+                                shipping = OrderFixtures.usd(0);
+                                total = OrderFixtures.usd(0);
                             };
                             status = #created;
                             createdAt = Time.now();
@@ -95,11 +83,11 @@ suite(
                             buyer = userB;
                             items = [];
                             totals = {
-                                subtotal = usdAmount(0);
-                                discounts = usdAmount(0);
-                                tax = usdAmount(0);
-                                shipping = usdAmount(0);
-                                total = usdAmount(0);
+                                subtotal = OrderFixtures.usd(0);
+                                discounts = OrderFixtures.usd(0);
+                                tax = OrderFixtures.usd(0);
+                                shipping = OrderFixtures.usd(0);
+                                total = OrderFixtures.usd(0);
                             };
                             status = #created;
                             createdAt = Time.now();
@@ -108,19 +96,8 @@ suite(
                 ];
 
                 let defaultDependencies : OrderAPI.Dependencies = {
+                    OrderFixtures.dependencies(OrderFixtures.everyShopRegistered) with
                     orders = Map.fromIter<OrderAPI.OrderKey, OrderAPI.Order>(Array.values(orders), Map.thash);
-                    ordersByBuyer = Map.new<Principal, CoreSet.Set<OrderAPI.UserOrderCursor>>();
-                    unsubscribedShops = Set.new<Principal>();
-                    catchUp = OrderAPI.emptyCatchUpState();
-                    shopApi = {
-                        getShopName = func(_ : Principal) : Text {
-                            "Test Shop";
-                        };
-                        isRegisteredShop = func(_ : Principal) : Bool {
-                            true;
-                        };
-                    };
-                    logger = MockLogger.bind(MockLogger.new(Principal.fromText("aaaaa-aa")));
                 };
                 for ((_, order) in orders.values()) {
                     OrderAPI.indexOrderForBuyer(OrderAPI.API(defaultDependencies), order);
@@ -167,11 +144,11 @@ suite(
                                     buyer = userA;
                                     items = [];
                                     totals = {
-                                        subtotal = usdAmount(0);
-                                        discounts = usdAmount(0);
-                                        tax = usdAmount(0);
-                                        shipping = usdAmount(0);
-                                        total = usdAmount(0);
+                                        subtotal = OrderFixtures.usd(0);
+                                        discounts = OrderFixtures.usd(0);
+                                        tax = OrderFixtures.usd(0);
+                                        shipping = OrderFixtures.usd(0);
+                                        total = OrderFixtures.usd(0);
                                     };
                                     status = #created;
                                     createdAt = Time.now();
@@ -186,11 +163,11 @@ suite(
                                     buyer = userA;
                                     items = [];
                                     totals = {
-                                        subtotal = usdAmount(0);
-                                        discounts = usdAmount(0);
-                                        tax = usdAmount(0);
-                                        shipping = usdAmount(0);
-                                        total = usdAmount(0);
+                                        subtotal = OrderFixtures.usd(0);
+                                        discounts = OrderFixtures.usd(0);
+                                        tax = OrderFixtures.usd(0);
+                                        shipping = OrderFixtures.usd(0);
+                                        total = OrderFixtures.usd(0);
                                     };
                                     status = #created;
                                     createdAt = Time.now();
@@ -223,23 +200,12 @@ suite(
             func() : async () {
                 let shopId = Principal.fromText("aaaaa-aa");
                 let buyer = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
-                let usd = {
-                    class_ = #FiatCurrency;
-                    symbol = "USD";
-                };
-                let usdAmount = func(amount : Nat64) : ShopInterface.Money {
-                    {
-                        currency = usd;
-                        amount = amount;
-                        metadata = { decimals = 2 };
-                    };
-                };
                 let zeroTotals = {
-                    subtotal = usdAmount(0);
-                    discounts = usdAmount(0);
-                    tax = usdAmount(0);
-                    shipping = usdAmount(0);
-                    total = usdAmount(1000);
+                    subtotal = OrderFixtures.usd(0);
+                    discounts = OrderFixtures.usd(0);
+                    tax = OrderFixtures.usd(0);
+                    shipping = OrderFixtures.usd(0);
+                    total = OrderFixtures.usd(1000);
                 };
                 let createdAt = Time.now();
 
@@ -258,24 +224,10 @@ suite(
                 };
 
                 func makeDependencies(isRegisteredShop : ?(Principal -> Bool)) : OrderAPI.Dependencies {
-                    {
-                        orders = Map.new<OrderAPI.OrderKey, OrderAPI.Order>();
-                        ordersByBuyer = Map.new<Principal, CoreSet.Set<OrderAPI.UserOrderCursor>>();
-                        unsubscribedShops = Set.new<Principal>();
-                        catchUp = OrderAPI.emptyCatchUpState();
-                        shopApi = {
-                            getShopName = func(_ : Principal) : Text {
-                                "Test Shop";
-                            };
-                            isRegisteredShop = switch (isRegisteredShop) {
-                                case (?fn) { fn };
-                                case (null) {
-                                    func(_ : Principal) : Bool { true };
-                                };
-                            };
-                        };
-                        logger = MockLogger.bind(MockLogger.new(shopId));
-                    };
+                    let registry = OrderFixtures.everyShopRegistered;
+                    OrderFixtures.dependencies({
+                        registry with isRegisteredShop = Option.get(isRegisteredShop, registry.isRegisteredShop)
+                    });
                 };
 
                 await test(
@@ -430,11 +382,7 @@ suite(
                 let shopId = Principal.fromText("aaaaa-aa");
                 let buyerA = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
                 let buyerB = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
-                let zero = {
-                    currency = { class_ = #FiatCurrency; symbol = "USD" };
-                    amount = 0 : Nat64;
-                    metadata = { decimals = 2 : Nat32 };
-                };
+                let zero = OrderFixtures.usd(0);
 
                 func order(id : Nat32, buyer : Principal, createdAt : Int) : OrderAPI.Order {
                     {
@@ -455,21 +403,7 @@ suite(
                 };
 
                 func makeDependencies() : OrderAPI.Dependencies {
-                    {
-                        orders = Map.new<OrderAPI.OrderKey, OrderAPI.Order>();
-                        ordersByBuyer = Map.new<Principal, CoreSet.Set<OrderAPI.UserOrderCursor>>();
-                        unsubscribedShops = Set.new<Principal>();
-                        catchUp = OrderAPI.emptyCatchUpState();
-                        shopApi = {
-                            getShopName = func(_ : Principal) : Text {
-                                "Test Shop";
-                            };
-                            isRegisteredShop = func(_ : Principal) : Bool {
-                                true;
-                            };
-                        };
-                        logger = MockLogger.bind(MockLogger.new(shopId));
-                    };
+                    OrderFixtures.dependencies(OrderFixtures.everyShopRegistered);
                 };
 
                 await test(
@@ -534,38 +468,17 @@ suite(
                 let shopId = Principal.fromText("uxrrr-q7777-77774-qaaaq-cai");
                 let otherShopId = Principal.fromText("aaaaa-aa");
                 let buyer = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
-                let usdAmount = func(amount : Nat64) : ShopInterface.Money {
-                    {
-                        currency = { class_ = #FiatCurrency; symbol = "USD" };
-                        amount;
-                        metadata = { decimals = 2 };
-                    };
-                };
                 let totals = {
-                    subtotal = usdAmount(2500);
-                    discounts = usdAmount(0);
-                    tax = usdAmount(0);
-                    shipping = usdAmount(0);
-                    total = usdAmount(2500);
+                    subtotal = OrderFixtures.usd(2500);
+                    discounts = OrderFixtures.usd(0);
+                    tax = OrderFixtures.usd(0);
+                    shipping = OrderFixtures.usd(0);
+                    total = OrderFixtures.usd(2500);
                 };
 
                 // Stands in for core's shop registry: shops core created or registered
                 func makeDependencies(registeredShops : Set.Set<Principal>) : OrderAPI.Dependencies {
-                    {
-                        orders = Map.new<OrderAPI.OrderKey, OrderAPI.Order>();
-                        ordersByBuyer = Map.new<Principal, CoreSet.Set<OrderAPI.UserOrderCursor>>();
-                        unsubscribedShops = Set.new<Principal>();
-                        catchUp = OrderAPI.emptyCatchUpState();
-                        shopApi = {
-                            getShopName = func(_ : Principal) : Text {
-                                "Hosted Shop";
-                            };
-                            isRegisteredShop = func(p : Principal) : Bool {
-                                Set.has(registeredShops, Set.phash, p);
-                            };
-                        };
-                        logger = MockLogger.bind(MockLogger.new(shopId));
-                    };
+                    OrderFixtures.dependencies(OrderFixtures.registryOf(registeredShops));
                 };
 
                 // Fake shops' order-updated subscriber lists. Subscribing stores a listener that, like
@@ -1071,15 +984,7 @@ suite(
             func() : async () {
                 let shopId = Principal.fromText("aaaaa-aa");
                 let buyer = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
-                let usd = {
-                    class_ = #FiatCurrency;
-                    symbol = "USD";
-                };
-                let zeroMoney = {
-                    currency = usd;
-                    amount = 0 : Nat64;
-                    metadata = { decimals = 2 : Nat32 };
-                };
+                let zeroMoney = OrderFixtures.usd(0);
                 let zeroTotals = {
                     subtotal = zeroMoney;
                     discounts = zeroMoney;

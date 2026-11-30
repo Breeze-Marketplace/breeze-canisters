@@ -11,17 +11,17 @@ import Runtime "mo:core/Runtime";
 import Time "mo:core/Time";
 import Map "mo:map/Map";
 
-import MockLogger "../../../../../lib/Logger/mock";
+import LoggerMock "../../../../../lib/test/mocks/Logger";
 import TimeUtil "../../../../../lib/Time";
 
 import ShopCreationAPI "../lib";
-import { mockLedgers; type MockLedgerState } "../mock";
+import LedgersMock "../../../test/mocks/Ledgers";
 
 let core = Principal.fromText("uxrrr-q7777-77774-qaaaq-cai");
 let alice = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
 let bob = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
 let shopId = Principal.fromText("uf6dk-hyaaa-aaaaq-qaaaq-cai");
-let logger = MockLogger.bind(MockLogger.new(core));
+let logger = LoggerMock.silent();
 
 let FEE = 10_000;
 let PRICE = 5_000_000;
@@ -29,12 +29,12 @@ let QUOTE_FEE = 200_000;
 
 type Setup = {
     api : ShopCreationAPI.API;
-    ledger : MockLedgerState;
+    ledger : LedgersMock.State;
     clock : { var now : Time.Time };
 };
 
 func setup(balance : Nat, takenNames : [Text]) : Setup {
-    let mocked = mockLedgers(balance, FEE);
+    let mocked = LedgersMock.new(balance, FEE);
     let clock = { var now : Time.Time = 1_000_000_000_000 };
     let api = ShopCreationAPI.API({
         state = ShopCreationAPI.newState();
@@ -58,7 +58,7 @@ func setup(balance : Nat, takenNames : [Text]) : Setup {
 func setupWithBalanceProbe(balance : Nat) : Setup and {
     probe : { var duringBalanceCheck : () -> async () };
 } {
-    let mocked = mockLedgers(balance, FEE);
+    let mocked = LedgersMock.new(balance, FEE);
     let clock = { var now : Time.Time = 1_000_000_000_000 };
     let probe = {
         var duringBalanceCheck : () -> async () = func() : async () {};
@@ -92,7 +92,7 @@ func setupWithShopRegistry(balance : Nat) : Setup and {
         var slugOwner : ?(Text, Principal);
     };
 } {
-    let mocked = mockLedgers(balance, FEE);
+    let mocked = LedgersMock.new(balance, FEE);
     let clock = { var now : Time.Time = 1_000_000_000_000 };
     let registry : {
         var nameOwner : ?(Text, Principal);

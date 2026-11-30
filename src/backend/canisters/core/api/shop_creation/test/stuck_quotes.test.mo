@@ -15,7 +15,7 @@ import Time "mo:core/Time";
 import Map "mo:map/Map";
 
 import ShopCreationAPI "../lib";
-import { mockLedgers; type MockLedgerState } "../mock";
+import LedgersMock "../../../test/mocks/Ledgers";
 import Logger "../../../../../lib/Logger";
 
 persistent actor {
@@ -29,7 +29,7 @@ persistent actor {
 
     type Setup = {
         api : ShopCreationAPI.API;
-        ledger : MockLedgerState;
+        ledger : LedgersMock.State;
         clock : { var now : Time.Time };
         /// Makes the logger trap, to stand in for any trap in claim's or refund's own code after an await.
         traps : { var onError : Bool; var onInfo : Bool };
@@ -38,7 +38,7 @@ persistent actor {
     };
 
     func setup(balance : Nat) : Setup {
-        let mocked = mockLedgers(balance, FEE);
+        let mocked = LedgersMock.new(balance, FEE);
         let clock = { var now : Time.Time = 1_000_000_000_000 };
         let traps = { var onError = false; var onInfo = false };
         let registry : { var shop : ?Principal } = { var shop = null };

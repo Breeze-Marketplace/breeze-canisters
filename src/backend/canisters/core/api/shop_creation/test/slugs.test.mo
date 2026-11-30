@@ -8,11 +8,11 @@ import Set "mo:core/Set";
 import Text "mo:core/Text";
 import Time "mo:core/Time";
 
-import MockLogger "../../../../../lib/Logger/mock";
+import LoggerMock "../../../../../lib/test/mocks/Logger";
 import TimeUtil "../../../../../lib/Time";
 
 import ShopCreationAPI "../lib";
-import { mockLedgers } "../mock";
+import LedgersMock "../../../test/mocks/Ledgers";
 
 // Slugs reserved with shop creation quotes (BRE-71).
 
@@ -32,7 +32,7 @@ type Setup = {
 };
 
 func setup(balance : Nat) : Setup {
-    let mocked = mockLedgers(balance, FEE);
+    let mocked = LedgersMock.new(balance, FEE);
     let clock = { var now : Time.Time = 1_000_000_000_000 };
     let shopSlugs = Set.empty<Text>();
     let api = ShopCreationAPI.API({
@@ -46,7 +46,7 @@ func setup(balance : Nat) : Setup {
         shopSlugOwnedBy = func(_ : Text, _ : Principal) : Bool { false };
         findShop = func(_ : Text, _ : Principal) : ?Principal { null };
         now = func() : Time.Time { clock.now };
-        logger = MockLogger.bind(MockLogger.new(core));
+        logger = LoggerMock.silent();
     });
     { api; clock; shopSlugs };
 };

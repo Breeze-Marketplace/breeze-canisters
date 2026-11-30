@@ -18,15 +18,15 @@ import CoreSet "mo:core/Set";
 import Map "mo:map/Map";
 
 import ShopProvisioning "../../../provisioning/shop";
-import { mockCreateShop; buildMockCreateShopImplementation } "../../../provisioning/shop/mock";
 import ShopInterface "../../../../../interfaces/shop";
 import Management "../../../../../interfaces/management";
 import WasmVersion "../../../../../lib/WasmVersion";
 
-import { mockReleaseCanister } "../../canister_management/mock";
 import ShopAPI "../../shop";
 import Fixtures "./fixtures";
-import { mockProductIndex } "./mock";
+import CanisterFactoryMock "../../../test/mocks/CanisterFactory";
+import CreateShopMock "../../../test/mocks/CreateShop";
+import ProductIndexMock "../../../test/mocks/ProductIndex";
 
 suite(
     "ShopAPI",
@@ -214,7 +214,7 @@ suite(
                         let selfPrincipal = Principal.fromText("aaaaa-aa");
                         let caller = Principal.fromText("aaaaa-aa");
                         let req = Fixtures.defaultCreateShopRequest;
-                        let mockedReleaseCanister = mockReleaseCanister();
+                        let mockedReleaseCanister = CanisterFactoryMock.releaseCanister();
                         let baseDependencies = Fixtures.makeDependencies(null);
                         let dependencies = {
                             shopRegistry = baseDependencies.shopRegistry;
@@ -259,7 +259,7 @@ suite(
                         let selfPrincipal = Principal.fromText("aaaaa-aa");
                         let caller = Principal.fromText("aaaaa-aa");
                         let req = Fixtures.defaultCreateShopRequest;
-                        let mockedReleaseCanister = mockReleaseCanister();
+                        let mockedReleaseCanister = CanisterFactoryMock.releaseCanister();
                         let baseDependencies = Fixtures.makeDependencies(null);
                         let dependencies = {
                             shopRegistry = baseDependencies.shopRegistry;
@@ -274,8 +274,8 @@ suite(
                             slugs = baseDependencies.slugs;
                             slugReservedByQuote = baseDependencies.slugReservedByQuote;
                             ShopService = {
-                                createShop = mockCreateShop(
-                                    ?buildMockCreateShopImplementation(
+                                createShop = CreateShopMock.new(
+                                    ?CreateShopMock.respondingWith(
                                         func() : async ShopProvisioning.CreateShopResponse {
                                             #err(#InsufficientCycles("Not enough cycles to create shop"));
                                         }
@@ -318,7 +318,7 @@ suite(
                         let selfPrincipal = Principal.fromText("aaaaa-aa");
                         let caller = Principal.fromText("aaaaa-aa");
                         let req = Fixtures.defaultCreateShopRequest;
-                        let mockedReleaseCanister = mockReleaseCanister();
+                        let mockedReleaseCanister = CanisterFactoryMock.releaseCanister();
                         let baseDependencies = Fixtures.makeDependencies(null);
                         let dependencies = {
                             shopRegistry = baseDependencies.shopRegistry;
@@ -333,8 +333,8 @@ suite(
                             slugs = baseDependencies.slugs;
                             slugReservedByQuote = baseDependencies.slugReservedByQuote;
                             ShopService = {
-                                createShop = mockCreateShop(
-                                    ?buildMockCreateShopImplementation(
+                                createShop = CreateShopMock.new(
+                                    ?CreateShopMock.respondingWith(
                                         func() : async ShopProvisioning.CreateShopResponse {
                                             #err(#UnusableCanister("canister_status failed"));
                                         }
@@ -375,7 +375,7 @@ suite(
                         let selfPrincipal = Principal.fromText("aaaaa-aa");
                         let caller = Principal.fromText("aaaaa-aa");
                         let req = Fixtures.defaultCreateShopRequest;
-                        let mockedReleaseCanister = mockReleaseCanister();
+                        let mockedReleaseCanister = CanisterFactoryMock.releaseCanister();
                         let baseDependencies = Fixtures.makeDependencies(null);
                         let dependencies = {
                             shopRegistry = baseDependencies.shopRegistry;
@@ -390,8 +390,8 @@ suite(
                             slugs = baseDependencies.slugs;
                             slugReservedByQuote = baseDependencies.slugReservedByQuote;
                             ShopService = {
-                                createShop = mockCreateShop(
-                                    ?buildMockCreateShopImplementation(
+                                createShop = CreateShopMock.new(
+                                    ?CreateShopMock.respondingWith(
                                         func() : async ShopProvisioning.CreateShopResponse {
                                             throw Error.reject("Uh-oh, something went wrong!");
                                         }
@@ -1043,7 +1043,7 @@ suite(
                 await test(
                     "rejects a shop that isn't registered",
                     func() : async () {
-                        let mocked = mockProductIndex(null);
+                        let mocked = ProductIndexMock.new(ProductIndexMock.defaults);
                         let api = ShopAPI.API({
                             Fixtures.makeDependencies(null) with productIndex = mocked.productIndex
                         });
@@ -1057,7 +1057,11 @@ suite(
                 await test(
                     "syncs 20,000 products in batches under the message limit, then prunes the rest",
                     func() : async () {
-                        let mocked = mockProductIndex(?{ syncUpdatedProduct = null; syncDeletedProducts = null; syncShopProductBatch = null; pruneShopProducts = ?(func(_ : Principal, _ : [ShopInterface.ProductId]) : async Result<Nat, Text> { #ok(4) }) });
+                        let mocked = ProductIndexMock.new({
+                            ProductIndexMock.defaults with pruneShopProducts = func(_ : Principal, _ : [ShopInterface.ProductId]) : async Result<Nat, Text> {
+                                #ok(4);
+                            }
+                        });
                         let api = syncApi(mocked.productIndex);
                         let res = await ShopAPI.syncShopProducts(api, shopId, { getProductsPage = catalog(20_000, 200) });
                         expect.bool(res == #ok({ products = 20_000; removed = 4; complete = true })).equal(true);
@@ -1088,7 +1092,7 @@ suite(
                 await test(
                     "stops at the page cap without pruning",
                     func() : async () {
-                        let mocked = mockProductIndex(null);
+                        let mocked = ProductIndexMock.new(ProductIndexMock.defaults);
                         let api = syncApi(mocked.productIndex);
                         // Never returns a last page.
                         let endless = func(_ : Principal, after : ?ShopInterface.ProductId) : async ShopAPI.ProductsPage {
@@ -1109,14 +1113,11 @@ suite(
                     "a failed batch stops the sync without pruning and releases the lock",
                     func() : async () {
                         var fail = true;
-                        let mocked = mockProductIndex(
-                            ?{
-                                syncUpdatedProduct = null;
-                                syncDeletedProducts = null;
-                                syncShopProductBatch = ?(func(_ : Principal, _ : [ShopAPI.MarketplaceProductListing]) : async Result<(), Text> { if (fail) #err("full") else #ok });
-                                pruneShopProducts = null;
+                        let mocked = ProductIndexMock.new({
+                            ProductIndexMock.defaults with syncShopProductBatch = func(_ : Principal, _ : [ShopAPI.MarketplaceProductListing]) : async Result<(), Text> {
+                                if (fail) #err("full") else #ok;
                             }
-                        );
+                        });
                         let api = syncApi(mocked.productIndex);
                         let res = await ShopAPI.syncShopProducts(api, shopId, { getProductsPage = catalog(500, 200) });
                         expect.bool(res == #err(#Failed("full"))).equal(true);
@@ -1132,7 +1133,7 @@ suite(
                 await test(
                     "a shop that traps mid-sync releases the lock",
                     func() : async () {
-                        let mocked = mockProductIndex(null);
+                        let mocked = ProductIndexMock.new(ProductIndexMock.defaults);
                         let api = syncApi(mocked.productIndex);
                         let broken = func(_ : Principal, _ : ?ShopInterface.ProductId) : async ShopAPI.ProductsPage {
                             throw Error.reject("shop stopped");
@@ -1146,7 +1147,7 @@ suite(
                 await test(
                     "product events during a sync win over the pages it read, and a second sync is refused",
                     func() : async () {
-                        let mocked = mockProductIndex(null);
+                        let mocked = ProductIndexMock.new(ProductIndexMock.defaults);
                         let api = syncApi(mocked.productIndex);
                         let pages = catalog(6, 3);
                         var second : ?Result<ShopAPI.ProductSyncSummary, ShopAPI.SyncShopProductsError> = null;
@@ -1187,7 +1188,7 @@ suite(
                 await test(
                     "no-ops when caller is not a registered shop",
                     func() : async () {
-                        let mockedProductIndex = mockProductIndex(null);
+                        let mockedProductIndex = ProductIndexMock.new(ProductIndexMock.defaults);
                         let baseDependencies = Fixtures.makeDependencies(null);
                         let api = ShopAPI.API({
                             shopRegistry = baseDependencies.shopRegistry;
@@ -1219,7 +1220,7 @@ suite(
                     "forwards product updates to the product index",
                     func() : async () {
                         let shopId = Principal.fromText("uxrrr-q7777-77774-qaaaq-cai");
-                        let mockedProductIndex = mockProductIndex(null);
+                        let mockedProductIndex = ProductIndexMock.new(ProductIndexMock.defaults);
                         let registry = Map.new<Principal, ShopAPI.ShopRegistryItem>();
                         let _ = Map.put(
                             registry,
@@ -1266,7 +1267,7 @@ suite(
                 await test(
                     "no-ops when caller is not a registered shop",
                     func() : async () {
-                        let mockedProductIndex = mockProductIndex(null);
+                        let mockedProductIndex = ProductIndexMock.new(ProductIndexMock.defaults);
                         let baseDependencies = Fixtures.makeDependencies(null);
                         let api = ShopAPI.API({
                             shopRegistry = baseDependencies.shopRegistry;
@@ -1298,7 +1299,7 @@ suite(
                     "forwards deleted product ids to the product index",
                     func() : async () {
                         let shopId = Principal.fromText("uxrrr-q7777-77774-qaaaq-cai");
-                        let mockedProductIndex = mockProductIndex(null);
+                        let mockedProductIndex = ProductIndexMock.new(ProductIndexMock.defaults);
                         let registry = Map.new<Principal, ShopAPI.ShopRegistryItem>();
                         let _ = Map.put(
                             registry,

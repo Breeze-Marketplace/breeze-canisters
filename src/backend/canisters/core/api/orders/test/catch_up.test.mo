@@ -6,38 +6,28 @@ import Error "mo:core/Error";
 import Iter "mo:core/Iter";
 import List "mo:core/List";
 import Nat32 "mo:core/Nat32";
-import Nat64 "mo:core/Nat64";
 import Principal "mo:core/Principal";
 import Result "mo:core/Result";
 import Runtime "mo:core/Runtime";
 
 import CoreMap "mo:core/Map";
 import CoreSet "mo:core/Set";
-import Map "mo:map/Map";
 import Set "mo:map/Set";
 
-import MockLogger "../../../../../lib/Logger/mock";
 import OrderAPI "../lib";
+import OrderFixtures "./fixtures";
 import ShopInterface "../../../../../interfaces/shop";
 
 let shopId = Principal.fromText("uxrrr-q7777-77774-qaaaq-cai");
 let otherShopId = Principal.fromText("aaaaa-aa");
 let buyer = Principal.fromText("vg3po-ix777-77774-qaafa-cai");
 
-func usd(amount : Nat64) : ShopInterface.Money {
-    {
-        currency = { class_ = #FiatCurrency; symbol = "USD" };
-        amount;
-        metadata = { decimals = 2 };
-    };
-};
-
 let totals : ShopInterface.Totals = {
-    subtotal = usd(2500);
-    discounts = usd(0);
-    tax = usd(0);
-    shipping = usd(0);
-    total = usd(2500);
+    subtotal = OrderFixtures.usd(2500);
+    discounts = OrderFixtures.usd(0);
+    tax = OrderFixtures.usd(0);
+    shipping = OrderFixtures.usd(0);
+    total = OrderFixtures.usd(2500);
 };
 
 /// Stands in for core's shop registry; tests unregister shops from it.
@@ -46,17 +36,7 @@ let registeredShops = Set.new<Principal>();
 func makeApi(registered : [Principal]) : OrderAPI.API {
     Set.clear(registeredShops);
     for (id in registered.values()) Set.add(registeredShops, Set.phash, id);
-    OrderAPI.API({
-        orders = Map.new<OrderAPI.OrderKey, OrderAPI.Order>();
-        ordersByBuyer = Map.new<Principal, CoreSet.Set<OrderAPI.UserOrderCursor>>();
-        unsubscribedShops = Set.new<Principal>();
-        catchUp = OrderAPI.emptyCatchUpState();
-        shopApi = {
-            getShopName = func(_ : Principal) : Text = "Hosted Shop";
-            isRegisteredShop = func(id : Principal) : Bool = Set.has(registeredShops, Set.phash, id);
-        };
-        logger = MockLogger.bind(MockLogger.new(shopId));
-    });
+    OrderAPI.API(OrderFixtures.dependencies(OrderFixtures.registryOf(registeredShops)));
 };
 
 /// A shop with an order log (`listOrderEvents`) and orders (`getMyOrder`). Placing an order or
