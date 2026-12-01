@@ -95,8 +95,8 @@ module {
     /// A quote paid after it expired can still be claimed for this long, at the quoted amount.
     public let CLAIM_GRACE_HOURS = 24;
     public let MAX_OPEN_QUOTES_PER_USER = 3;
-    public let DEFAULT_PRICE_USD_CENTS = 1_000;
-    public let DEFAULT_QUOTE_FEE_USD_CENTS = 100;
+    public let DEFAULT_PRICE_USD_CENTS = 2_500;
+    public let DEFAULT_QUOTE_FEE_USD_CENTS = 500;
 
     public func newState() : State {
         {
