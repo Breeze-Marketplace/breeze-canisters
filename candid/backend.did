@@ -1306,6 +1306,10 @@ type Core =
    /// The background subscription check under way, with how many shops it has checked by outcome,
    /// and the last one to finish since core's last upgrade (BRE-222). Needs `Shops.View`.
    getShopSubscriptionCheck: () -> (GetShopSubscriptionCheckResult) query;
+   /// The vault core recorded for shop `shopId` (created with it, or linked by an admin), or null
+   /// when core recorded none. The storefront shows a shop's images only from this vault, never from
+   /// a vault the shop names itself (BRE-181). No caller check: vault IDs are in every image URL.
+   getShopVault: (shopId: principal) -> (opt principal) query;
    /// Orders indexed for the authenticated caller across shops, newest first, a page at a time (see
    /// `lib/Pagination`: pass `next` back as `after`).
    getUserOrders: (after: opt UserOrderCursor, limit: opt nat) ->

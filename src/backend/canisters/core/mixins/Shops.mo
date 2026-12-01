@@ -119,6 +119,13 @@ mixin (
         ShopAPI.getSlugs(shopApi, ids);
     };
 
+    /// The vault core recorded for shop `shopId` (created with it, or linked by an admin), or null
+    /// when core recorded none. The storefront shows a shop's images only from this vault, never from
+    /// a vault the shop names itself (BRE-181). No caller check: vault IDs are in every image URL.
+    public query func getShopVault(shopId : Principal) : async ?Principal {
+        ShopCanistersAPI.vaultOf(shopCanistersState, shopId);
+    };
+
     type SetShopSlugResult = Result<Text, ShopAPI.SetShopSlugError>;
 
     /// Changes a shop's URL slug. Only the shop's owner (as core's registry records it). Its old slug

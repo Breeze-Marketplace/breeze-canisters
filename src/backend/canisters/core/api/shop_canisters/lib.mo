@@ -126,6 +126,11 @@ module {
         null;
     };
 
+    /// The vault core recorded for `shopId`, if any.
+    public func vaultOf(state : State, shopId : Principal) : ?Principal {
+        Map.get(state.vaultsByShop, Map.phash, shopId);
+    };
+
     public func linkVault(state : State, shopId : Principal, vaultId : Principal) {
         Map.set(state.vaultsByShop, Map.phash, shopId, vaultId);
     };
