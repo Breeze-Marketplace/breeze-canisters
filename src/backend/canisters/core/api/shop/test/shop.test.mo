@@ -481,7 +481,7 @@ suite(
                         let registry = Map.new<Principal, ShopAPI.ShopRegistryItem>();
                         let item = Fixtures.shopRegistryItem(
                             shopId,
-                            "Breeze Market",
+                            "Murmur Market",
                             "Fresh goods",
                             ?"https://example.com/logo.png",
                             ?#PostalCode("90210"),
@@ -494,7 +494,7 @@ suite(
 
                         expect.nat(Array.size(shops)).equal(1);
                         expect.principal(shops[0].canisterId).equal(shopId);
-                        expect.text(shops[0].name).equal("Breeze Market");
+                        expect.text(shops[0].name).equal("Murmur Market");
                         expect.text(shops[0].description).equal("Fresh goods");
                         expect.option<Text>(shops[0].logoUrl, func(url) { url }, Text.equal).equal(?"https://example.com/logo.png");
                         expect.option<ShopInterface.ShopLocation>(
@@ -783,7 +783,7 @@ suite(
                                 };
                                 getShopDetails = func(_ : Principal) : async ShopAPI.ShopCanisterDetails {
                                     {
-                                        name = "Breeze Market";
+                                        name = "Murmur Market";
                                         description = "Fresh goods";
                                         logoUrl = ?"https://example.com/logo.png";
                                         bannerImageUrl = ?"https://example.com/banner.png";
@@ -804,7 +804,7 @@ suite(
                         let item = Option.unwrap(Map.get(api.shopRegistry, Map.phash, shopId));
                         expect.principal(item.canisterId).equal(shopId);
                         expect.principal(item.owner).equal(caller);
-                        expect.text(item.shopDetails.name).equal("Breeze Market");
+                        expect.text(item.shopDetails.name).equal("Murmur Market");
                         expect.text(item.shopDetails.description).equal("Fresh goods");
                         expect.option<Text>(item.shopDetails.logoUrl, func(url) { url }, Text.equal).equal(?"https://example.com/logo.png");
                         expect.bool(item.shopDetails.locationPublic).equal(true);
@@ -813,7 +813,7 @@ suite(
 
                         expect.principal(Option.unwrap(Map.get(api.shopRegistryByOwner, Map.phash, caller))).equal(shopId);
                         expect.principal(
-                            Option.unwrap(Map.get(api.shopRegistryByName, Map.thash, ShopAPI.normalizeShopName("Breeze Market")))
+                            Option.unwrap(Map.get(api.shopRegistryByName, Map.thash, ShopAPI.normalizeShopName("Murmur Market")))
                         ).equal(shopId);
                         let managedShops = Option.unwrap(Map.get(api.managedShopsByUser, Map.phash, caller));
                         expect.nat(Array.size(managedShops)).equal(1);
@@ -864,7 +864,7 @@ suite(
                             slug = "shop-" # Principal.toText(shopId);
                             owner;
                             shopDetails = {
-                                name = "Breeze Market";
+                                name = "Murmur Market";
                                 description = "Fresh goods";
                                 logoUrl = null;
                                 bannerImageUrl = null;
@@ -885,7 +885,7 @@ suite(
                         expect.bool(Map.has(api.shopRegistry, Map.phash, shopId)).equal(false);
                         expect.bool(Map.has(api.shopRegistryByOwner, Map.phash, owner)).equal(false);
                         expect.bool(
-                            Map.has(api.shopRegistryByName, Map.thash, ShopAPI.normalizeShopName("Breeze Market"))
+                            Map.has(api.shopRegistryByName, Map.thash, ShopAPI.normalizeShopName("Murmur Market"))
                         ).equal(false);
                     },
                 );

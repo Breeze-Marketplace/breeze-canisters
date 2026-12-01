@@ -1,6 +1,6 @@
-# Breeze canisters
+# Murmur canisters
 
-The source of three Breeze marketplace canisters on the Internet Computer:
+The source of three Murmur marketplace canisters on the Internet Computer:
 
 - **core** (`src/backend/canisters/core`, built as `backend`): the user and shop registries, paid shop creation, the cross-shop order index, and the upgrades of shops and vaults.
 - **shop** (`src/backend/canisters/shop`): one per merchant. Products, inventory, orders, ICP, ckUSDC and card payments, the shop's wallet, digital delivery, storefront, roles.
@@ -45,4 +45,4 @@ Issues are welcome. Pull requests can't be merged here directly, because this re
 
 ## License
 
-Copyright 2026 the Breeze Marketplace authors. Licensed under the [Apache License, Version 2.0](LICENSE).
+Copyright 2026 the Murmur Marketplace authors. Licensed under the [Apache License, Version 2.0](LICENSE).

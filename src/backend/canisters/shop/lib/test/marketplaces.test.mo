@@ -18,8 +18,8 @@ suite(
             "stores the backend, frontend and name core reports",
             func() {
                 let store : Marketplaces.Store = Map.empty();
-                let result = Marketplaces.record(store, core, { backendCanisterId = core; frontendCanisterId = ?frontend; name = "  Breeze Marketplace " }, owner, 7);
-                expect.bool(result == #ok({ backendCanisterId = core; frontendCanisterId = ?frontend; name = "Breeze Marketplace"; recognizedAt = 7; recognizedBy = owner })).isTrue();
+                let result = Marketplaces.record(store, core, { backendCanisterId = core; frontendCanisterId = ?frontend; name = "  Murmur Marketplace " }, owner, 7);
+                expect.bool(result == #ok({ backendCanisterId = core; frontendCanisterId = ?frontend; name = "Murmur Marketplace"; recognizedAt = 7; recognizedBy = owner })).isTrue();
                 expect.nat(Marketplaces.list(store).size()).equal(1);
             },
         );
