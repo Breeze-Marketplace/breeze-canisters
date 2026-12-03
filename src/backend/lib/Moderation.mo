@@ -13,7 +13,8 @@ module {
         hasPlatformPermission : shared (Principal, Text) -> async Bool;
     };
 
-    /// Core's `hasPlatformPermission`. Core answers only the canisters it trusts (product_index, trust_safety).
+    /// Core's `hasPlatformPermission`. Core answers only the canisters it trusts (product_index, trust_safety,
+    /// cycles_dispenser, feedback: `mixins/Admins.mo` in core).
     public func askCore(coreId : Principal) : AskCore {
         let core : CoreTeamActor = actor (coreId.toText());
         func(p : Principal, permission : Text) : async* Bool {

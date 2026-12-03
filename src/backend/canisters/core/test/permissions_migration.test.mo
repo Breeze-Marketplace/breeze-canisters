@@ -12,14 +12,16 @@ import Migration "../migrations/20261116_044224_Permissions";
 // Every later migration that adds a permission to the Admin preset, in order.
 import History "../migrations/20261116_085855_MarketplaceHistory";
 import Alerts "../migrations/20261123_055713_PlatformAlerts";
+import Feedback "../migrations/20261201_143419_FeedbackPermissions";
 
 let admin = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
 let otherAdmin = Principal.fromText("rdmx6-jaaaa-aaaaa-aaadq-cai");
 
 /// The Admin preset after every later migration that adds a permission to it.
 func migrateAll() : Migration.Team {
-    let team = History.migration({ team = migrate([]) }).team;
-    Alerts.migration({ team }).team;
+    let afterHistory = History.migration({ team = migrate([]) }).team;
+    let afterAlerts = Alerts.migration({ team = afterHistory }).team;
+    Feedback.migration({ team = afterAlerts }).team;
 };
 
 func migrate(admins : [Principal]) : Migration.Team {

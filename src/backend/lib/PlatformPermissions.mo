@@ -1,7 +1,7 @@
 import Permissions "Permissions";
 
 /// The marketplace's platform permission catalog (BRE-152): what core's team roles are made of. Core
-/// checks them for its admin methods; trust_safety and product_index ask core for them
+/// checks them for its admin methods; trust_safety, product_index, cycles_dispenser and feedback ask core for them
 /// (`hasPlatformPermission`), so the ids live here, shared. Checks name permissions through these
 /// constants only, so a typo fails to compile. Adding a permission is safe; removing or renaming one
 /// leaves it in stored roles, where it then grants nothing.
@@ -21,6 +21,8 @@ module PlatformPermissions {
     public let policiesPublish = "Policies.Publish";
     public let historyView = "History.View";
     public let alertsView = "Alerts.View";
+    public let feedbackView = "Feedback.View";
+    public let feedbackTriage = "Feedback.Triage";
 
     public let catalog : [Permissions.PermissionDef] = [
         { id = shopsView; includes = [] },
@@ -38,6 +40,8 @@ module PlatformPermissions {
         { id = policiesPublish; includes = [] },
         { id = historyView; includes = [] },
         { id = alertsView; includes = [] },
+        { id = feedbackView; includes = [] },
+        { id = feedbackTriage; includes = [feedbackView] },
         { id = Permissions.TEAM_VIEW; includes = [] },
         {
             id = Permissions.TEAM_ASSIGN_ROLES;

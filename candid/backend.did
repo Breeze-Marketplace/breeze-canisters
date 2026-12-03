@@ -1324,8 +1324,9 @@ type Core =
    /// controller of the shop and its vault. The shop owner or the self-managed controller.
    handBackShop: (shopId: principal) -> (HandBackShopResult);
    /// Whether `principal` holds platform `permission` (`PlatformPermissions`). product_index,
-   /// trust_safety and cycles_dispenser call this to authorize moderators, policy editors and cycles
-   /// viewers (BRE-27, BRE-48, BRE-152, BRE-177); any other caller gets `false`.
+   /// trust_safety, cycles_dispenser and feedback call this to authorize moderators, policy editors,
+   /// cycles viewers and feedback triagers (BRE-27, BRE-48, BRE-152, BRE-177, BRE-242); any other caller
+   /// gets `false`.
    hasPlatformPermission: ("principal": principal, permission:
     PermissionId) -> (bool);
    /// Asks a registered shop for its vault and records it, for shops whose vault core didn't record
